@@ -1,4 +1,4 @@
-﻿/* Accounts 2026-27 imported from ACC_Toba_be_26-27.accdb on 20/11/2026 11:47.
+﻿/* Accounts 2026-27 imported from ACC_Toba_be_26-27.accdb on 22/11/2026 21:41.
    87 accounts, 117 vouchers, 1872 lines. Made by sql/tools/import-accounts.ps1; run accounts_install.sql first. */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -12,7 +12,7 @@ IF @year IS NULL BEGIN RAISERROR('Financial year 2026-27 is missing.', 16, 1); R
 DELETE dbo.acc_Accounts;
 SET IDENTITY_INSERT dbo.acc_Accounts ON;
 INSERT dbo.acc_Accounts (AccountID, AccountNo, Name, AccountTypeID, SubTypeID, Kind, CareOf, Mobile, Mobile2, Phone, Phone2, Address, IsActive, CreatedBy, CreatedOn) VALUES
-    (1, N'\', N'Usman Habib (Capital)', 2, 1, 0, NULL, NULL, NULL, NULL, NULL, NULL, 1, N'Access import', SYSDATETIME()),
+    (1, N'0001', N'Usman Habib (Capital)', 2, 1, 0, NULL, NULL, NULL, NULL, NULL, NULL, 1, N'Access import', SYSDATETIME()),
     (2, N'0002', N'Muhammad Waqas (Capital)', 2, 1, 0, NULL, NULL, NULL, NULL, NULL, NULL, 1, N'Access import', SYSDATETIME()),
     (3, N'0003', N'Ahsan Habib (Capital)', 2, 1, 0, NULL, NULL, NULL, NULL, NULL, NULL, 1, N'Access import', SYSDATETIME()),
     (4, N'0004', N'Asif Habib (Capital)', 2, 1, 0, NULL, NULL, NULL, NULL, NULL, NULL, 1, N'Access import', SYSDATETIME()),
@@ -1627,7 +1627,7 @@ INSERT dbo.acc_VoucherLines (VoucherID, LineNumber, AccountID, Description, Bill
     (91, 10, 9, N'Comission for Property Dealer', NULL, NULL, NULL, 0.0000, 35000, 0, 0, 'Import', 1407),
     (91, 11, 34, N'Online Fee R # 911,912,914,915', NULL, NULL, NULL, 27600, 0.0000, 1, 0, 'Import', 1408),
     (91, 12, 82, N'Paid Advance for New Building', NULL, NULL, NULL, 70000, 0.0000, 0, 0, 'Import', 1409),
-    (91, 13, 83, N'Building rent for the M/O oct 15 to Nov-15', NULL, NULL, NULL, 35000, 0.0000, 0, 0, 'Import', 1410),
+    (91, 13, 82, N'Building rent for the M/O oct 26 to Nov-26', NULL, NULL, NULL, 35000, 0.0000, 0, 0, 'Import', 1410),
     (91, 14, 80, N'Comission For Property', NULL, NULL, NULL, 35000, 0.0000, 0, 0, 'Import', 1411),
     (91, 15, 9, N'School Fee used for Expenses', NULL, NULL, NULL, 46450, 0.0000, 0, 0, 'Import', 1412),
     (91, 16, 29, N'Closing Balance', NULL, NULL, NULL, 23930, 0.0000, 0, 0, 'Import', 1413),
@@ -2043,7 +2043,7 @@ INSERT dbo.acc_VoucherLines (VoucherID, LineNumber, AccountID, Description, Bill
     (116, 40, 42, N'Auto Rent paid for shifting luggage', NULL, NULL, NULL, 300, 0.0000, 0, 0, 'Import', 1824),
     (116, 41, 38, N'2 cup of tea for guest in Boys Campus', NULL, NULL, NULL, 160, 0.0000, 0, 0, 'Import', 1825),
     (116, 42, 45, N'Cleaning Items', NULL, NULL, NULL, 3300, 0.0000, 0, 0, 'Import', 1826),
-    (116, 43, 33, N'Fee cash deposit R # 3369833', NULL, NULL, NULL, 153200, 0.0000, 0, 0, 'Import', 1827),
+    (116, 43, 34, N'Fee cash deposit R # 3369833', NULL, NULL, NULL, 153200, 0.0000, 0, 0, 'Import', 1827),
     (116, 44, 29, N'Closing balance', NULL, NULL, NULL, 7250, 0.0000, 0, 0, 'Import', 1828),
     (117, 1, 29, N'Opening Balance', NULL, NULL, NULL, 0.0000, 7250, 0, 0, 'Import', 1829),
     (117, 2, 36, N'Cash Girls R # 1153 - 1167', NULL, NULL, NULL, 0.0000, 79700, 0, 0, 'Import', 1830),

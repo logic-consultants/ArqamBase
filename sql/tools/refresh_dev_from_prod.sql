@@ -56,6 +56,24 @@ BEGIN
     SET @i += 1;
 END
 
+-- Sequences (e.g. audit.AuditLogSeq, which numbers audit.AuditLog) continue from production's value,
+-- or new rows would reuse IDs of the rows just copied.
+DECLARE @seq TABLE (id int IDENTITY, fullName nvarchar(300), nextValue sql_variant);
+INSERT @seq (fullName, nextValue)
+SELECT QUOTENAME(s.name) + N'.' + QUOTENAME(q.name), p.current_value
+FROM sys.sequences q JOIN sys.schemas s ON s.schema_id = q.schema_id
+JOIN ArqamBase_be.sys.sequences p ON p.name = q.name
+JOIN ArqamBase_be.sys.schemas ps ON ps.schema_id = p.schema_id AND ps.name = s.name
+WHERE p.current_value IS NOT NULL;
+SET @i = 1;
+WHILE @i <= (SELECT COUNT(*) FROM @seq)
+BEGIN
+    SELECT @sql = N'ALTER SEQUENCE ' + fullName + N' RESTART WITH ' + CAST(CAST(nextValue AS bigint) + 1 AS nvarchar(30)) + N';'
+    FROM @seq WHERE id = @i;
+    EXEC sp_executesql @sql;
+    SET @i += 1;
+END
+
 -- Constraints and triggers back on. Constraints are re-checked where production's data allows it.
 SET @i = 1;
 WHILE @i <= @n

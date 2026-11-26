@@ -112,6 +112,7 @@ public sealed class MainForm : KryptonForm
             return;
         }
         screen.Text = info.Title;
+        ArqamBase.App.Controls.DateAssist.AttachAll(screen);
         screen.StatusChanged += (_, _) => { if (ActiveScreen == screen) UpdateStatus(); };
 
         var page = new KryptonPage { Text = info.Title, TextTitle = info.Title, UniqueName = key, ImageSmall = Icons.Small(info.Glyph) };

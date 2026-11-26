@@ -194,6 +194,7 @@ public static class Inputs
                 System.Globalization.DateTimeStyles.None, out var date) ? date : bs.Current?.GetType().GetProperty(property)?.GetValue(bs.Current);
         };
         box.Validated += (_, _) => b.ReadValue();
+        DateAssist.Attach(box);
         return box;
     }
 

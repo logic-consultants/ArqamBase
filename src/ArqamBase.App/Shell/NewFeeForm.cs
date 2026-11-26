@@ -91,6 +91,7 @@ public sealed class NewFeeForm : KryptonForm
         host.Controls.Add(fields);
         host.Controls.Add(buttons);
         Controls.Add(host);
+        DateAssist.AttachAll(this);
         ShowTotal();
         PeriodChanged();
     }

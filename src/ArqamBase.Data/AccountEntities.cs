@@ -55,6 +55,8 @@ public class FinancialYear
     /// <summary>Vouchers on or before this day are locked: only an Admin changes them.</summary>
     public DateTime? LockedUpTo { get; set; }
     public bool IsClosed { get; set; }
+    /// <summary>The first day whose fee receipts are posted into the daily vouchers; earlier days keep the fee lines typed in Access.</summary>
+    public DateTime? FeePostingFrom { get; set; }
 }
 
 /// <summary>A voucher (table acc_Vouchers): Daily (one cash sheet a day), Bank, Journal or Opening.</summary>
@@ -104,4 +106,27 @@ public class VoucherLine
     /// <summary>The user who last changed the line after it was first saved.</summary>
     public string? ChangedBy { get; set; }
     public DateTime? ChangedOn { get; set; }
+}
+
+/// <summary>
+/// Where fee receipts are posted (table acc_PostingAccounts): for a receipt series (Kind "Series", e.g. CR) the account the money
+/// goes into, for a fee head (Kind "Head", e.g. Tuition) its income account. Label is used in the posted line's description.
+/// </summary>
+public class PostingAccount
+{
+    public string Kind { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string Label { get; set; } = "";
+    public int AccountId { get; set; }
+    public int SortOrder { get; set; }
+}
+
+/// <summary>A fee receipt (Feerecipt row) already posted into a daily voucher (table acc_PostedReceipts).</summary>
+public class PostedReceipt
+{
+    public int FeeReceiptId { get; set; }
+    public int VoucherId { get; set; }
+    public string? PostedBy { get; set; }
+    public DateTime? PostedOn { get; set; }
+    public Voucher? Voucher { get; set; }
 }

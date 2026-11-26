@@ -26,6 +26,10 @@ static class Program
         Theme.Apply(themeManager, settings);
         Application.SetDefaultFont(Theme.BaseFont); // for standard controls in dialogs; a change in Settings reaches them after a restart
 
+        // Is the database server there at all? A clear warning now beats a long wait and a raw error at sign-in.
+        if (!ConnectionCheck.EnsureReachable(config))
+            return;
+
         using var login = new LoginForm(config, settings);
         if (login.ShowDialog() != DialogResult.OK || login.Session is null)
             return;

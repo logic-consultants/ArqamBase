@@ -23,9 +23,9 @@ public sealed class FeeLedgerScreen : ScreenBase
     private sealed record StudentItem(int Cc, string Name, int? ClassId, int? SectionId, bool OnRoll, int? FamilyId, string Father);
 
     private readonly bool _canReceive, _isAdmin;
-    /// <summary>Admin, Fee clerk and Accountant may lower a fee on an unpaid challan; the rest goes to a new challan of the same period.</summary>
-    private readonly bool _canLower;
-    // Challans whose lowered fees were already answered (new challan added, or Admin chose to only lower them) in this edit.
+    /// <summary>Admin, Fee clerk and Accountant may change the fees on an unpaid challan to any amount; a paid challan is locked.</summary>
+    private readonly bool _canChangeFees;
+    // Challans whose lowered fees were already answered (new challan added, or the user chose to only lower them) in this edit.
     private readonly HashSet<FeeChallan> _splitAnswered = [];
 
     /// <summary>The fee columns of a challan, in the grid's order.</summary>
@@ -103,7 +103,7 @@ public sealed class FeeLedgerScreen : ScreenBase
     {
         _canReceive = ctx.Session.CanEdit(AppArea.Fees);
         _isAdmin = ctx.Session.IsAdmin;
-        _canLower = _isAdmin || ctx.Session.Role is AppRole.FeeClerk or AppRole.Accountant;
+        _canChangeFees = _isAdmin || ctx.Session.Role is AppRole.FeeClerk or AppRole.Accountant;
 
         // Header: find box, then the student and the totals (drawn).
         _find.KeyDown += FindKeyDown;
@@ -129,7 +129,7 @@ public sealed class FeeLedgerScreen : ScreenBase
         {
             AutoSize = true, Margin = new Padding(16, 6, 0, 0),
             Text = _isAdmin ? "Unpaid challans are shaded · type in an unpaid challan to change it · right-click for more"
-                 : _canLower ? "Unpaid challans are shaded · type a lower amount in an unpaid challan; the rest goes to a new challan · right-click for more"
+                 : _canChangeFees ? "Unpaid challans are shaded · type in an unpaid challan to change its fees · right-click for more"
                              : "Unpaid challans are shaded · only an Admin can change a challan · right-click for more",
             StateCommon = { ShortText = { Color1 = Theme.Muted } }
         };
@@ -140,7 +140,7 @@ public sealed class FeeLedgerScreen : ScreenBase
             Text = "Exams column holds exam fee and Annual Fund. Registration is stored in the old Misc column.",
             StateCommon = { ShortText = { Color1 = Theme.Muted } }
         };
-        _grid.ReadOnly = !_canLower;
+        _grid.ReadOnly = !_canChangeFees;
         _grid.CellValidating += ValidateAmount;
         _grid.CellFormatting += FormatCell;
         _grid.CellValueChanged += (_, _) => { if (!_loading) { ShowHeader(); RaiseStatusChanged(); } };
@@ -638,8 +638,8 @@ public sealed class FeeLedgerScreen : ScreenBase
             TrackVisitedState = false, LinkColor = Theme.Accent, ActiveLinkColor = Theme.Accent,
         });
         // Only an unpaid challan changes; a paid one has its payment cancelled first. An Admin changes any column;
-        // a Fee clerk or Accountant only lowers the fees (checked in ValidateAmount).
-        _grid.CanEditCell = (row, col) => _canLower && row >= 0 && _grid.Rows[row].DataBoundItem is FeeChallan c && !c.Paid && !c.IsDeleted
+        // a Fee clerk or Accountant changes the fee columns, to any amount of 0 or more.
+        _grid.CanEditCell = (row, col) => _canChangeFees && row >= 0 && _grid.Rows[row].DataBoundItem is FeeChallan c && !c.Paid && !c.IsDeleted
                                           && (_isAdmin || FeeColumns.Any(f => f.Property == _grid.Columns[col].DataPropertyName));
         _grid.Bind(new FilterBindingList<FeeChallan>(rows));
         ShowTotals();
@@ -917,56 +917,31 @@ public sealed class FeeLedgerScreen : ScreenBase
     }
 
     /// <summary>
-    /// A Fee clerk or Accountant may only lower a fee, and no fee may be negative. The amount is checked against the challan as saved.
+    /// No fee may be negative.
     /// </summary>
     private void ValidateAmount(object? sender, DataGridViewCellValidatingEventArgs e)
     {
         if (_loading || _db is null || e.RowIndex < 0) return;
         var property = _grid.Columns[e.ColumnIndex].DataPropertyName;
-        if (FeeColumns.All(f => f.Property != property) || _grid.Rows[e.RowIndex].DataBoundItem is not FeeChallan c) return;
+        if (FeeColumns.All(f => f.Property != property) || _grid.Rows[e.RowIndex].DataBoundItem is not FeeChallan) return;
         var text = (e.FormattedValue?.ToString() ?? "").Replace(",", "").Trim();
         if (text.Length == 0) return;
         if (!int.TryParse(text, out var value) || value < 0)
         {
             NotYet("Type an amount of 0 or more.");
             e.Cancel = true;
-            return;
-        }
-        var saved = c.Id == 0 ? null : _db.Entry(c).Property(property).OriginalValue as int?;
-        if (!_isAdmin && value > (saved ?? 0))
-        {
-            NotYet($"You can only lower this fee (it is Rs {saved ?? 0:N0}). Only an Admin can raise it.");
-            e.Cancel = true;
         }
     }
 
     /// <summary>
     /// For each unpaid challan with a fee lowered since it was saved, asks to add a new challan of the same period for the rest.
-    /// Yes adds it; No (Admin only) just lowers the fee; Cancel puts the saved amounts back and stops the save.
+    /// Yes adds it; No just lowers the fee; Cancel puts the saved amounts back and stops the save.
     /// </summary>
     private bool ConfirmSplits()
     {
         if (_db is null || _student is not { } s) return true;
         _grid.EndEdit();
         _db.ChangeTracker.DetectChanges();
-        // A Fee clerk or Accountant may only lower fees (Save can be clicked while a raised amount is still in its cell).
-        if (!_isAdmin)
-        {
-            var raised = _db.ChangeTracker.Entries<FeeChallan>().Where(e => e.State == EntityState.Modified)
-                .SelectMany(e => FeeColumns.Select(f => (Entry: e, f.Property, f.Name,
-                    Was: e.Property(f.Property).OriginalValue as int? ?? 0, Now: e.Property(f.Property).CurrentValue as int? ?? 0)))
-                .Where(x => x.Now > x.Was).ToList();
-            if (raised.Count > 0)
-            {
-                foreach (var x in raised) x.Entry.Property(x.Property).CurrentValue = (int?)x.Was;
-                _grid.Refresh();
-                ShowTotals();
-                ShowHeader();
-                NotYet("Only an Admin can raise a fee. These were put back to their saved amounts: "
-                    + string.Join(", ", raised.Select(x => $"{x.Entry.Entity.Period} {x.Name} Rs {x.Was:N0}")) + ".");
-                return false;
-            }
-        }
         var lowered =_db.ChangeTracker.Entries<FeeChallan>()
             .Where(e => e.State == EntityState.Modified && !e.Entity.Paid && !e.Entity.IsDeleted && !_splitAnswered.Contains(e.Entity))
             .Select(e => (Entry: e, Fees: FeeColumns
@@ -983,11 +958,9 @@ public sealed class FeeLedgerScreen : ScreenBase
             text.AppendLine($"A new {entry.Entity.Period} challan will be added for the rest: "
                 + string.Join(", ", fees.Select(f => $"{f.Name} {f.Was - f.Now:N0}")) + $" · total Rs {fees.Sum(f => f.Was - f.Now):N0}");
         }
-        text.Append(_isAdmin
-            ? "\nYes: add the new challan.  No: only lower the fee.  Cancel: keep the saved amounts."
-            : "\nOK: add the new challan.  Cancel: keep the saved amounts.");
+        text.Append("\nYes: add the new challan.  No: only lower the fee.  Cancel: keep the saved amounts.");
         var answer = KryptonMessageBox.Show(this, text.ToString(), "Add a challan for the rest",
-            _isAdmin ? KryptonMessageBoxButtons.YesNoCancel : KryptonMessageBoxButtons.OKCancel, KryptonMessageBoxIcon.Question);
+            KryptonMessageBoxButtons.YesNoCancel, KryptonMessageBoxIcon.Question);
 
         if (answer is DialogResult.Cancel or DialogResult.None)
         {

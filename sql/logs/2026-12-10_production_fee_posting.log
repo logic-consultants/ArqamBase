@@ -1,0 +1,57 @@
+﻿== 10/12/2026 06:37:30 ArqamBase_be: fee_posting_install.sql (Windows login Administrator)
+
+== Backup (COPY_ONLY)
+== 10/12/2026 06:59:55 ArqamBase_be: fee_posting_install.sql (SQL login sa)
+
+== Backup (COPY_ONLY)
+25 percent processed.
+50 percent processed.
+75 percent processed.
+100 percent processed.
+Processed 22544 pages for database 'ArqamBase_be', file 'ArqamBase_BE' on file 1.
+Processed 1 pages for database 'ArqamBase_be', file 'ArqamBase_BE_log' on file 1.
+BACKUP DATABASE successfully processed 22545 pages in 1.458 seconds (120.800 MB/sec).
+exit code: 0
+
+== Install
+
+(1 rows affected)
+
+(1 rows affected)
+
+(13 rows affected)
+exit code: 0
+
+== Verification, production
+Rem|CollectionType
+---|--------------
+BRB|Bank Receipt Boys
+BRG|Bank Receipt Girls
+CR|CashReceipt Girls
+CRB|Cash Receipt Boys
+ODB|Onlie Deposit Boys
+ODG|Online Deposit Girls
+Kind|Code|Label|AccountNo|Name
+----|----|-----|---------|----
+Series|CR|Cash Girls|0029|Cash in Hand
+Series|CRB|Cash Boys|0029|Cash in Hand
+Series|ODG|Online Girls|0033|7501-BAHL (Girls Campus)
+Series|ODB|Online Boys|0034|7601-BAHL (Boys Campus)
+Series|BRG|Bank Girls|0033|7501-BAHL (Girls Campus)
+Series|BRB|Bank Boys|0034|7601-BAHL (Boys Campus)
+Head|Tuition|Tuition fee|0036|Tuition Fee
+Head|Exams|Exams fee and annual fund|0060|Exams Fee
+Head|Registration|Registration fee|0063|Registration Fee
+Head|Admission|Admission fee|0059|Admission Fee
+Head|Prospectus|Prospectus fee|0068|Prospectus Fee
+Head|Fine|Fine|0049|Fine Fee
+Head|Other|Other fee|0065|Other Fee
+posted|feePostingFrom|vouchers|lines
+------|--------------|--------|-----
+0|3|117|1872
+physical_device_name|backup_finish_date
+--------------------|------------------
+C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Backup\ArqamBase_be_before_fee_posting_2026-12-10.bak|2026-12-10 06:59:56.000
+exit code: 0
+
+Done. Log: E:\Source\SchoolManagementSystem\sql\logs\2026-12-10_production_fee_posting.log

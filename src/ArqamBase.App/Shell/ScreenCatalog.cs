@@ -35,7 +35,7 @@ public static class ScreenCatalog
 
         new("vouchers", "Daily voucher", "Accounts", Icons.Receipt, 8, "Trans_head, table1", c => new VouchersScreen(c)),
         new("coa", "Chart of accounts", "Accounts", Icons.Book, 8, "Enter Accounts, Account Types", c => new ChartOfAccountsScreen(c)),
-        new("accledger", "Account ledger", "Accounts", Icons.Ledger, 8),
+        new("accledger", "Account ledger", "Accounts", Icons.Ledger, 8, "Account ledger reports", c => new AccountLedgerScreen(c)),
 
         new("messages", "WhatsApp, email & SMS", "Messages", Icons.Chat, 5, "frmUnpaidWhatsApp, frmWhatsAppsend", c => new MessagesScreen(c), AdminOnly: true),
         new("messagetemplates", "Message templates", "Messages", Icons.Document, 5, Create: c => new MessageTemplatesScreen(c), AdminOnly: true),

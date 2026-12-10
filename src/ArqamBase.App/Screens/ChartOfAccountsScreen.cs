@@ -81,6 +81,11 @@ public sealed class ChartOfAccountsScreen : ScreenBase
         _grid.SelectionChanged += (_, _) => ShowCurrent();
         _grid.CurrentCellChanged += (_, _) => ShowCurrent();
         _grid.FilterChanged += (_, _) => ShowInfo();
+        _grid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.RowIndex < _grid.Rows.Count && _grid.Rows[e.RowIndex].DataBoundItem is Row { Account.Id: > 0 } r && ConfirmLeave())
+                Ctx.OpenScreenAt("accledger", r.Account.Id);
+        };
 
         BuildDetails();
 

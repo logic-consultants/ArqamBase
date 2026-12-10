@@ -12,7 +12,7 @@ namespace ArqamBase.App.Screens;
 /// Replaces the Access Ledger form. It opens on the unpaid challans; the last 12 months or everything since admission can be shown.
 /// A receipt pays whole challans; one receipt number can pay several challans, also of the family. Only an Admin can change a challan.
 /// Receipt numbers run in series: Cash Receipt Girls and Online Deposit Girls share one, Cash Receipt Boys and Online Deposit Boys
-/// another (Online Deposit Boys used the girls numbers before <see cref="AppConfig.OnlineBoysOwnSeriesFrom"/>), Back Receipt its own.
+/// another (Online Deposit Boys used the girls numbers before <see cref="AppConfig.OnlineBoysOwnSeriesFrom"/>), Bank Receipt Girls (BRG, formerly Back Receipt) and Bank Receipt Boys (BRB) each their own.
 /// </summary>
 public sealed class FeeLedgerScreen : ScreenBase
 {
@@ -23,6 +23,18 @@ public sealed class FeeLedgerScreen : ScreenBase
     private sealed record StudentItem(int Cc, string Name, int? ClassId, int? SectionId, bool OnRoll, int? FamilyId, string Father);
 
     private readonly bool _canReceive, _isAdmin;
+    /// <summary>Admin, Fee clerk and Accountant may change the fees on an unpaid challan to any amount; a paid challan is locked.</summary>
+    private readonly bool _canChangeFees;
+    // Challans whose lowered fees were already answered (new challan added, or the user chose to only lower them) in this edit.
+    private readonly HashSet<FeeChallan> _splitAnswered = [];
+
+    /// <summary>The fee columns of a challan, in the grid's order.</summary>
+    private static readonly (string Property, string Name)[] FeeColumns =
+    [
+        (nameof(FeeChallan.TuitionFee), "Tuition"), (nameof(FeeChallan.ExamsFee), "Exams/AF"), (nameof(FeeChallan.RegistrationFee), "Registration"),
+        (nameof(FeeChallan.AdmissionFee), "Admission"), (nameof(FeeChallan.ProspectusFee), "Prospectus"), (nameof(FeeChallan.Fine), "Fine"),
+        (nameof(FeeChallan.Other), "Other"),
+    ];
     private readonly KryptonTextBox _find = new() { CueHint = { CueHintText = "Find student: CC, name, family ID or father" } };
     private readonly LedgerHeader _header = new();
     private readonly ComboBox _view = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
@@ -39,8 +51,11 @@ public sealed class FeeLedgerScreen : ScreenBase
     private readonly AccessGrid _grid = new()
     {
         AllowUserToAddRows = false, AllowUserToDeleteRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-        MultiSelect = false, ShowFilters = false, AllowUserToOrderColumns = false, RowHeadersVisible = false,
+        MultiSelect = false, AllowUserToOrderColumns = false, RowHeadersVisible = false,
     };
+    private readonly KryptonTextBox _search = new() { Width = 240, CueHint = { CueHintText = "Search period, receipt or remarks" }, Margin = new Padding(10, 3, 3, 3) };
+    private readonly KryptonButton _clearFilters = new() { Text = "Clear filters", AutoSize = true, Margin = new Padding(6, 3, 3, 3) };
+    private FilterBindingList<FeeChallan>? _list;
 
     // Receive fee panel.
     private readonly KryptonTextBox _receiptNo = new();
@@ -91,6 +106,7 @@ public sealed class FeeLedgerScreen : ScreenBase
     {
         _canReceive = ctx.Session.CanEdit(AppArea.Fees);
         _isAdmin = ctx.Session.IsAdmin;
+        _canChangeFees = _isAdmin || ctx.Session.Role is AppRole.FeeClerk or AppRole.Accountant;
 
         // Header: find box, then the student and the totals (drawn).
         _find.KeyDown += FindKeyDown;
@@ -116,17 +132,22 @@ public sealed class FeeLedgerScreen : ScreenBase
         {
             AutoSize = true, Margin = new Padding(16, 6, 0, 0),
             Text = _isAdmin ? "Unpaid challans are shaded · type in an unpaid challan to change it · right-click for more"
-                            : "Unpaid challans are shaded · only an Admin can change a challan · right-click for more",
+                 : _canChangeFees ? "Unpaid challans are shaded · type in an unpaid challan to change its fees · right-click for more"
+                             : "Unpaid challans are shaded · only an Admin can change a challan · right-click for more",
             StateCommon = { ShortText = { Color1 = Theme.Muted } }
         };
-        bar.Controls.AddRange([_view, hint]);
+        _search.TextChanged += (_, _) => ApplySearch();
+        _clearFilters.Click += (_, _) => ClearFilters();
+        _grid.FilterChanged += (_, _) => { UpdateTotals(); RaiseStatusChanged(); };
+        bar.Controls.AddRange([_view, _search, _clearFilters, hint]);
         var note = new KryptonLabel
         {
             Dock = DockStyle.Bottom, AutoSize = false, Height = Theme.RowHeight + 8, Padding = new Padding(0, 6, 0, 0),
             Text = "Exams column holds exam fee and Annual Fund. Registration is stored in the old Misc column.",
             StateCommon = { ShortText = { Color1 = Theme.Muted } }
         };
-        _grid.ReadOnly = !_isAdmin;
+        _grid.ReadOnly = !_canChangeFees;
+        _grid.CellValidating += ValidateAmount;
         _grid.CellFormatting += FormatCell;
         _grid.CellValueChanged += (_, _) => { if (!_loading) { ShowHeader(); RaiseStatusChanged(); } };
         _grid.CellMouseDown += (_, e) =>
@@ -540,6 +561,7 @@ public sealed class FeeLedgerScreen : ScreenBase
 
             _student = data.Student;
             _challans = data.Challans;
+            _splitAnswered.Clear();
             _family = data.Family;
             _familyUnpaid = data.FamilyUnpaid;
             _header.MonthlyFee = data.MonthlyFee;
@@ -587,29 +609,17 @@ public sealed class FeeLedgerScreen : ScreenBase
     private void ShowChallans()
     {
         var rows = _challans.Where(InView).ToList();
-        _totalRow = new FeeChallan
-        {
-            Period = "Total",
-            TuitionFee = Sum(c => c.TuitionFee), ExamsFee = Sum(c => c.ExamsFee), RegistrationFee = Sum(c => c.RegistrationFee),
-            AdmissionFee = Sum(c => c.AdmissionFee), ProspectusFee = Sum(c => c.ProspectusFee), Fine = Sum(c => c.Fine), Other = Sum(c => c.Other),
-            ReceivedAmount = Sum(c => c.Paid ? c.ReceivedAmount : 0),
-        };
-        int Sum(Func<FeeChallan, int?> f) => rows.Where(c => !c.IsDeleted).Sum(c => f(c) ?? 0);
 
         _loading = true;
         _grid.ResetColumns();
         // Columns as narrow as their headings and values allow, so the whole row (with the Bank slip link at its end) fits on screen.
+        // Each heading also has room for its filter arrow.
         int Fit(string header, string sample) =>
-            Math.Max(TextRenderer.MeasureText(header, Theme.BaseFont).Width, TextRenderer.MeasureText(sample, Theme.BaseFont).Width) + 10;
+            Math.Max(TextRenderer.MeasureText(header, Theme.BaseFont).Width + 22, TextRenderer.MeasureText(sample, Theme.BaseFont).Width + 10);
         _grid.AddText(nameof(FeeChallan.Period), "Period", Fit("Period", "NOV-26"), readOnly: true);
         _grid.AddText(nameof(FeeChallan.IssueDate), "Issued", Fit("Issued", "00/00/0000"), readOnly: true, format: "dd/MM/yyyy");
         _grid.AddText(nameof(FeeChallan.DueDate), "Due", Fit("Due", "00/00/0000"), readOnly: true, format: "dd/MM/yyyy");
-        foreach (var (property, header) in new[]
-                 {
-                     (nameof(FeeChallan.TuitionFee), "Tuition"), (nameof(FeeChallan.ExamsFee), "Exams/AF"), (nameof(FeeChallan.RegistrationFee), "Registration"),
-                     (nameof(FeeChallan.AdmissionFee), "Admission"), (nameof(FeeChallan.ProspectusFee), "Prospectus"), (nameof(FeeChallan.Fine), "Fine"),
-                     (nameof(FeeChallan.Other), "Other"),
-                 })
+        foreach (var (property, header) in FeeColumns)
             Amount(_grid.AddText(property, header, Fit(header, "00,000"), format: "N0"));
         Amount(_grid.AddText(nameof(FeeChallan.Total), "Total", Fit("Total", "000,000"), readOnly: true, format: "N0"));
         Amount(_grid.AddText(nameof(FeeChallan.ReceivedAmount), "Received", Fit("Received", "000,000"), readOnly: true, format: "N0"));
@@ -618,7 +628,7 @@ public sealed class FeeLedgerScreen : ScreenBase
         var mode = _grid.AddCombo(nameof(FeeChallan.CollectionTypeId), "Mode", _types.Select(t => ((int?)t.Id, t.Code ?? t.Name ?? "")), Fit("Mode", "ODG"));
         mode.ReadOnly = true;
         mode.DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing;
-        _grid.AddText(nameof(FeeChallan.EditedBy), "By", Fit("By", "admin"), readOnly: true, fill: true);
+        _grid.AddText(nameof(FeeChallan.EditedBy), "By", Fit("By", "Hammad"), readOnly: true);
         // At the end of each row: "View" when the receipt has a bank / online deposit slip, "Attach" for an online deposit without one.
         // The text is set in FormatCell; clicking it does it.
         _grid.Columns.Add(new DataGridViewLinkColumn
@@ -626,9 +636,15 @@ public sealed class FeeLedgerScreen : ScreenBase
             Name = SlipColumn, HeaderText = "Bank slip", Width = Fit("Bank slip", "Attach"), ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable,
             TrackVisitedState = false, LinkColor = Theme.Accent, ActiveLinkColor = Theme.Accent,
         });
-        // Only an Admin changes a challan, and only an unpaid one; a paid one has its payment cancelled first.
-        _grid.CanEditCell = (row, _) => _isAdmin && row >= 0 && _grid.Rows[row].DataBoundItem is FeeChallan c && !c.Paid && !c.IsDeleted;
-        _grid.Bind(new FilterBindingList<FeeChallan>(rows));
+        _grid.AddText(nameof(FeeChallan.Remarks), "Remarks", 260);
+        // Only an unpaid challan changes; a paid one has its payment cancelled first. An Admin changes any column;
+        // a Fee clerk or Accountant changes the fee columns, to any amount of 0 or more.
+        _grid.CanEditCell = (row, col) => _canChangeFees && row >= 0 && _grid.Rows[row].DataBoundItem is FeeChallan c && !c.Paid && !c.IsDeleted
+                                          && (_isAdmin || FeeColumns.Any(f => f.Property == _grid.Columns[col].DataPropertyName));
+        _list = new FilterBindingList<FeeChallan>(rows);
+        _grid.Bind(_list);
+        ApplySearch(totals: false);
+        _totalRow = Totals(_list);
         ShowTotals();
         _loading = false;
         if (_grid.Rows.Count > 0)
@@ -674,6 +690,50 @@ public sealed class FeeLedgerScreen : ScreenBase
         for (var i = 0; i < _grid.Columns.Count; i++) _totals.Columns[i].Width = _grid.Columns[i].Width;
         var width = _grid.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).Sum(c => c.Width) + 2;
         _totals.SetBounds(-_grid.HorizontalScrollingOffset, 0, width, _totalsHost.Height);
+    }
+
+    /// <summary>The total of each fee column over the challans shown (deleted ones left out).</summary>
+    private static FeeChallan Totals(IEnumerable<FeeChallan> shown)
+    {
+        var rows = shown.Where(c => !c.IsDeleted).ToList();
+        int Sum(Func<FeeChallan, int?> f) => rows.Sum(c => f(c) ?? 0);
+        return new FeeChallan
+        {
+            Period = "Total",
+            TuitionFee = Sum(c => c.TuitionFee), ExamsFee = Sum(c => c.ExamsFee), RegistrationFee = Sum(c => c.RegistrationFee),
+            AdmissionFee = Sum(c => c.AdmissionFee), ProspectusFee = Sum(c => c.ProspectusFee), Fine = Sum(c => c.Fine), Other = Sum(c => c.Other),
+            ReceivedAmount = Sum(c => c.Paid ? c.ReceivedAmount : 0),
+        };
+    }
+
+    /// <summary>The totals strip follows the header filters and the search box.</summary>
+    private void UpdateTotals()
+    {
+        if (_list is null || _loading) return;
+        _totalRow = Totals(_list);
+        _totals.DataSource = _grid.Rows.Count == 0 ? null : new List<FeeChallan> { _totalRow };
+        _totals.ClearSelection();
+        _totalsHost.Visible = _grid.Rows.Count > 0;
+        SyncTotals();
+    }
+
+    /// <summary>Search box: period, receipt no., remarks or who entered it.</summary>
+    private void ApplySearch(bool totals = true)
+    {
+        if (_list is null) return;
+        var term = _search.Text.Trim();
+        _list.SetSearch(term.Length == 0 ? null : c =>
+            (c.Period ?? "").Contains(term, StringComparison.CurrentCultureIgnoreCase)
+            || (c.ReceiptNo?.ToString() ?? "").StartsWith(term, StringComparison.Ordinal)
+            || (c.Remarks ?? "").Contains(term, StringComparison.CurrentCultureIgnoreCase)
+            || (c.EditedBy ?? "").Contains(term, StringComparison.CurrentCultureIgnoreCase));
+        if (totals) { UpdateTotals(); RaiseStatusChanged(); }
+    }
+
+    public override void ClearFilters()
+    {
+        _search.Text = "";
+        _grid.ClearAllFilters();
     }
 
     public override void SortAscending() => _grid.SortSelectedColumn(System.ComponentModel.ListSortDirection.Ascending);
@@ -790,8 +850,11 @@ public sealed class FeeLedgerScreen : ScreenBase
 
     private static string CodeOf(CollectionType t) => (t.Code ?? "").Trim().ToUpperInvariant();
 
-    /// <summary>The receipt number series of a collection type: boys (CRB, ODB), back receipts (BR) or girls (CR, ODG and the rest).</summary>
-    private static string SeriesKey(CollectionType t) => CodeOf(t) switch { "CRB" or "ODB" => "boys", "BR" => "back", _ => "girls" };
+    /// <summary>
+    /// The receipt number series of a collection type: boys (CRB, ODB), bank receipts girls (BRG, formerly BR), bank receipts boys (BRB)
+    /// or girls (CR, ODG and the rest).
+    /// </summary>
+    private static string SeriesKey(CollectionType t) => CodeOf(t) switch { "CRB" or "ODB" => "boys", "BR" or "BRG" => "bankgirls", "BRB" => "bankboys", _ => "girls" };
 
     /// <summary>
     /// The paid challans whose receipt numbers are in the same series as this collection type. Online Deposit Boys receipts count with
@@ -871,6 +934,7 @@ public sealed class FeeLedgerScreen : ScreenBase
             var students = ticked.Select(c => c.StudentId).Distinct().ToList();
             var balanceBefore = _familyUnpaid.Where(c => !c.IsDeleted && students.Contains(c.StudentId)).Sum(c => c.Total);
             var remarks = _remarks.Text.Trim();
+            if (!ConfirmSplits()) return;
             foreach (var c in ticked)
             {
                 c.Paid = true;
@@ -899,10 +963,90 @@ public sealed class FeeLedgerScreen : ScreenBase
         }
     }
 
+    /// <summary>
+    /// No fee may be negative.
+    /// </summary>
+    private void ValidateAmount(object? sender, DataGridViewCellValidatingEventArgs e)
+    {
+        if (_loading || _db is null || e.RowIndex < 0) return;
+        var property = _grid.Columns[e.ColumnIndex].DataPropertyName;
+        if (FeeColumns.All(f => f.Property != property) || _grid.Rows[e.RowIndex].DataBoundItem is not FeeChallan) return;
+        var text = (e.FormattedValue?.ToString() ?? "").Replace(",", "").Trim();
+        if (text.Length == 0) return;
+        if (!int.TryParse(text, out var value) || value < 0)
+        {
+            NotYet("Type an amount of 0 or more.");
+            e.Cancel = true;
+        }
+    }
+
+    /// <summary>
+    /// For each unpaid challan with a fee lowered since it was saved, asks to add a new challan of the same period for the rest.
+    /// Yes adds it; No just lowers the fee; Cancel puts the saved amounts back and stops the save.
+    /// </summary>
+    private bool ConfirmSplits()
+    {
+        if (_db is null || _student is not { } s) return true;
+        _grid.EndEdit();
+        _db.ChangeTracker.DetectChanges();
+        var lowered =_db.ChangeTracker.Entries<FeeChallan>()
+            .Where(e => e.State == EntityState.Modified && !e.Entity.Paid && !e.Entity.IsDeleted && !_splitAnswered.Contains(e.Entity))
+            .Select(e => (Entry: e, Fees: FeeColumns
+                .Select(f => (f.Property, f.Name, Was: e.Property(f.Property).OriginalValue as int? ?? 0, Now: e.Property(f.Property).CurrentValue as int? ?? 0))
+                .Where(f => f.Now < f.Was).ToList()))
+            .Where(x => x.Fees.Count > 0).ToList();
+        if (lowered.Count == 0) return true;
+
+        var text = new System.Text.StringBuilder($"CC {s.Id} · {s.Name}\n");
+        foreach (var (entry, fees) in lowered)
+        {
+            text.Append($"\n{entry.Entity.Period}: ");
+            text.AppendLine(string.Join(", ", fees.Select(f => $"{f.Name} lowered from {f.Was:N0} to {f.Now:N0}")));
+            text.AppendLine($"A new {entry.Entity.Period} challan will be added for the rest: "
+                + string.Join(", ", fees.Select(f => $"{f.Name} {f.Was - f.Now:N0}")) + $" · total Rs {fees.Sum(f => f.Was - f.Now):N0}");
+        }
+        text.Append("\nYes: add the new challan.  No: only lower the fee.  Cancel: keep the saved amounts.");
+        var answer = KryptonMessageBox.Show(this, text.ToString(), "Add a challan for the rest",
+            KryptonMessageBoxButtons.YesNoCancel, KryptonMessageBoxIcon.Question);
+
+        if (answer is DialogResult.Cancel or DialogResult.None)
+        {
+            foreach (var (entry, fees) in lowered)
+                foreach (var f in fees) entry.Property(f.Property).CurrentValue = (int?)f.Was;
+            _grid.Refresh();
+            ShowTotals();
+            ShowHeader();
+            RaiseStatusChanged();
+            return false;
+        }
+        foreach (var (entry, fees) in lowered)
+        {
+            _splitAnswered.Add(entry.Entity);
+            if (answer == DialogResult.No) continue;
+            var c = entry.Entity;
+            var rest = new FeeChallan
+            {
+                StudentId = c.StudentId, Period = c.Period, IssueDate = c.IssueDate, DueDate = c.DueDate,
+                TuitionFee = 0, ExamsFee = 0, RegistrationFee = 0, AdmissionFee = 0, ProspectusFee = 0, Fine = 0, Other = 0,
+                ReceiptNo = 0, ReceivedAmount = 0, DrCr = "DR",
+                Remarks = $"Rest of {c.Period} ({string.Join(", ", fees.Select(f => $"{f.Name} {f.Was:N0} to {f.Now:N0}"))})",
+                EditedBy = Ctx.Session.UserName, DateEdited = DateTime.Now,
+            };
+            if (rest.Remarks.Length > 255) rest.Remarks = rest.Remarks[..255];
+            foreach (var f in fees) typeof(FeeChallan).GetProperty(f.Property)!.SetValue(rest, (int?)(f.Was - f.Now));
+            _db.FeeChallans.Add(rest);
+            // Shown in the ledger and counted as still due (on the receipt too) straight away.
+            _challans.Add(rest);
+            _familyUnpaid.Add(rest);
+        }
+        return true;
+    }
+
     /// <summary>Saves changes, stamping who changed each challan and when.</summary>
     private bool Save()
     {
         if (_db is null) return true;
+        if (!ConfirmSplits()) return false;
         foreach (var entry in _db.ChangeTracker.Entries<FeeChallan>().Where(e => e.State == EntityState.Modified))
         {
             entry.Entity.DateEdited = DateTime.Now;

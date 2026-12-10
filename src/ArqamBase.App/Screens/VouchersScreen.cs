@@ -116,6 +116,8 @@ public sealed class VouchersScreen : ScreenBase
         public bool IsAuto => Line.Source == "Auto";
         /// <summary>Lines the user does not type: the cash carried forward and the posted fee receipts.</summary>
         public bool IsFixed => Line.Source is "Auto" or "Fees";
+        /// <summary>A line posted from the fee receipts; only an Admin changes it.</summary>
+        public bool IsFee => Line.Source == "Fees";
         public bool IsBlank => Line.AccountId == 0 && Line.Debit == 0 && Line.Credit == 0 && Description is null && BillNo is null && ChequeNo is null;
 
         public void Changed() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(""));
@@ -162,6 +164,9 @@ public sealed class VouchersScreen : ScreenBase
     private readonly KryptonButton _cancel = new() { Text = "Cancel", AutoSize = true };
     private readonly KryptonButton _lock = new() { Text = "Lock this day", AutoSize = true };
     private readonly KryptonButton _print = new() { Text = "Print voucher", AutoSize = true };
+    private readonly KryptonButton _post = new() { Text = "Post fee receipts", AutoSize = true };
+    /// <summary>Fee receipts (Feerecipt IDs) posted into the open voucher but not saved yet.</summary>
+    private readonly List<int> _pendingPosted = [];
     private readonly IReadOnlyList<ScreenCommandGroup> _commands;
 
     private ArqamDbContext? _db;
@@ -226,6 +231,7 @@ public sealed class VouchersScreen : ScreenBase
         foreach (var box in new[] { _date, _folio, _narration })
             box.TextChanged += (_, _) => { if (!_loading) { _dirty = true; RaiseStatusChanged(); } };
         _date.Leave += (_, _) => DateChanged();
+        DateAssist.Attach(_date, DateChanged);
         _folio.KeyPress += (_, e) => e.Handled = !char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar);
 
         var lineBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, BackColor = Color.Transparent, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
@@ -248,7 +254,10 @@ public sealed class VouchersScreen : ScreenBase
         _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.CurrentCell is DataGridViewCheckBoxCell) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         _grid.UserDeletingRow += (_, e) =>
         {
-            if (e.Row?.DataBoundItem is LineRow { IsFixed: true }) { e.Cancel = true; Inform("Cash brought or carried forward and posted fee lines cannot be deleted here."); }
+            if (e.Row?.DataBoundItem is not LineRow { IsFixed: true } row) return;
+            if (row.IsFee && _isAdmin) return;
+            e.Cancel = true;
+            Inform(row.IsFee ? "Only an Admin can delete a posted fee line." : "Cash brought or carried forward cannot be deleted.");
         };
         _grid.EditingControlShowing += (_, e) =>
         {
@@ -263,8 +272,9 @@ public sealed class VouchersScreen : ScreenBase
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Padding = new Padding(0, 6, 0, 0) };
         bottom.Controls.AddRange([_totals, _balanced]);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, FlowDirection = FlowDirection.RightToLeft };
-        buttons.Controls.AddRange([_save, _cancel, _lock, _print]);
-        foreach (var b in new Control[] { _print, _lock, _cancel, _save, _clear }) Fit(b);
+        buttons.Controls.AddRange([_save, _cancel, _lock, _print, _post]);
+        foreach (var b in new Control[] { _post, _print, _lock, _cancel, _save, _clear }) Fit(b);
+        _post.Click += (_, _) => PostFees();
         _save.Click += (_, _) => SaveChanges();
         _cancel.Click += (_, _) => CancelChanges();
         _lock.Click += (_, _) => LockDay();
@@ -288,6 +298,7 @@ public sealed class VouchersScreen : ScreenBase
         _commands =
         [
             new("Voucher", new ScreenCommand("Delete voucher", Icons.Delete, DeleteVoucher), new ScreenCommand("Cancel changes", Icons.Undo, CancelChanges)),
+            new("Fees", new ScreenCommand("Post fee receipts", Icons.Refresh, PostFees), new ScreenCommand("Posting start date", Icons.Calendar, () => SetPostingStart())),
             new("Day", new ScreenCommand("Lock or unlock day", Icons.Lock, LockDay)),
             new("Print", new ScreenCommand("Voucher", Icons.Print, PrintVoucher), new ScreenCommand("Excel", Icons.Excel, ExportExcel)),
         ];
@@ -356,6 +367,37 @@ public sealed class VouchersScreen : ScreenBase
         _removed.Clear();
         if (keepVoucher is int id and > 0 && _vlist?.AllItems.Any(v => v.Id == id) == true) Open(id);
         else OpenSelected();
+        if (_pendingVoucher is int pending) { _pendingVoucher = null; Navigate(pending); }
+    }
+
+    private int? _pendingVoucher;
+
+    /// <summary>Opens a voucher by its ID (e.g. double-clicked in the account ledger), switching year and type as needed.</summary>
+    public override void Navigate(object target)
+    {
+        if (target is not int id) return;
+        if (_vlist is null || _db is null) { _pendingVoucher = id; return; }
+        if (_voucher?.Id == id) return;
+        var v = _db.Vouchers.AsNoTracking().Where(x => x.Id == id).Select(x => new { x.YearId, x.VoucherType }).FirstOrDefault();
+        if (v is null) { Inform("That voucher is no longer there."); return; }
+        if (!ConfirmLeave()) return;
+        (_voucher, _listId, _dirty) = (null, null, false);
+        _removed.Clear();
+        if (_year?.Id != v.YearId && _years.FindIndex(y => y.Id == v.YearId) is var index and >= 0)
+        {
+            _loading = true;
+            _yearBox.SelectedIndex = index;
+            _loading = false;
+            NewContext();
+            _year = _db!.FinancialYears.Find(v.YearId);
+            LoadVoucherList();
+        }
+        _selectedType = v.VoucherType;
+        foreach (var b in _typeButtons) b.Checked = (string)b.Tag! == v.VoucherType;
+        _listSearch.Text = "";
+        _vgrid.ClearAllFilters();
+        FilterVouchers();
+        Open(id);
     }
 
     private void NewContext()
@@ -517,6 +559,7 @@ public sealed class VouchersScreen : ScreenBase
         {
             _voucher = voucher;
             _removed.Clear();
+            _pendingPosted.Clear();
             _dirty = false;
             _no.Text = voucher?.VoucherNo.ToString() ?? "";
             _type.Text = voucher is null ? "" : Types.FirstOrDefault(t => t.Type == voucher.VoucherType).Text ?? voucher.VoucherType;
@@ -540,6 +583,7 @@ public sealed class VouchersScreen : ScreenBase
             _date.ReadOnly = _folio.ReadOnly = _narration.ReadOnly = !editable || voucher?.VoucherType == "Opening" && voucher.Id != 0;
             _save.Enabled = _cancel.Enabled = editable;
             _print.Enabled = voucher is not null;
+            _post.Enabled = editable && voucher?.VoucherType == "Daily";
             _lock.Enabled = voucher is { Id: > 0 } && _canEdit && _year is { IsClosed: false };
             _lock.Text = voucher is not null && IsLocked(voucher.VoucherDate) ? "Unlock this day" : "Lock this day";
             _previousCarry = voucher is not null && HasCarryLines ? PreviousCarry(voucher.VoucherDate, voucher.Id) : null;
@@ -583,6 +627,7 @@ public sealed class VouchersScreen : ScreenBase
         if (rowIndex < 0 || rowIndex >= _grid.Rows.Count || _grid.Rows[rowIndex].DataBoundItem is not LineRow row) return true;
         if (!row.IsFixed) return true;
         var prop = _grid.Columns[columnIndex].DataPropertyName;
+        if (row.IsFee && _isAdmin) return true; // an Admin may change a posted line, e.g. its account (posting head)
         return !row.IsAuto && prop is nameof(LineRow.IsOk) or nameof(LineRow.IsCleared) || row.IsAuto && prop == nameof(LineRow.IsOk);
     }
 
@@ -784,6 +829,152 @@ public sealed class VouchersScreen : ScreenBase
         return next.DayOfWeek == DayOfWeek.Sunday ? next.AddDays(1) : next;
     }
 
+    // ----- Fee posting -----
+
+    private static readonly (string Code, Func<FeeChallan, int> Amount)[] FeeHeads =
+    [
+        ("Tuition", c => c.TuitionFee ?? 0), ("Exams", c => c.ExamsFee ?? 0), ("Registration", c => c.RegistrationFee ?? 0),
+        ("Admission", c => c.AdmissionFee ?? 0), ("Prospectus", c => c.ProspectusFee ?? 0), ("Fine", c => c.Fine ?? 0), ("Other", c => c.Other ?? 0),
+    ];
+
+    /// <summary>
+    /// Adds the day's fee receipts that are not posted yet to the open daily voucher: for each receipt series a credit line per fee head
+    /// (its income account), and for a bank or online series a debit line on its bank. Cash series add to the cash carried forward.
+    /// Receipts posted earlier are left alone, so an Admin's changes to posted lines stay. The lines are kept when the voucher is saved.
+    /// </summary>
+    private void PostFees()
+    {
+        if (_db is null || _list is null) return;
+        if (_voucher is not { VoucherType: "Daily" }) { Inform("Open the day's daily cash voucher first, or press New voucher to start it."); return; }
+        if (!Editable) { Inform(_canEdit ? "This day is locked; only an Admin can post into it." : "Only the Accountant or an Admin posts fee receipts."); return; }
+        CommitPendingEdits();
+        if (ColumnFilter.ParseDate(_date.Text) is not { } date) { Inform("Type the voucher date as dd/mm/yyyy first."); return; }
+        if (_year?.FeePostingFrom is null && !SetPostingStart()) return;
+        var start = _year!.FeePostingFrom!.Value;
+        if (date < start)
+        {
+            Inform($"Fee receipts are posted from {start:dd/MM/yyyy}. Days before that keep the fee lines typed in Access." +
+                   (_isAdmin ? " Use Posting start date to change it." : ""));
+            return;
+        }
+
+        List<FeeChallan> receipts;
+        List<PostingAccount> map;
+        Dictionary<int, string> codes;
+        try
+        {
+            map = _db.PostingAccounts.AsNoTracking().OrderBy(p => p.SortOrder).ToList();
+            codes = _db.CollectionTypes.AsNoTracking().ToDictionary(t => t.Id, t => (t.Code ?? "").Trim().ToUpperInvariant() is "BR" ? "BRG" : (t.Code ?? "").Trim().ToUpperInvariant());
+            receipts = _db.FeeChallans.AsNoTracking()
+                .Where(c => c.Paid && c.ReceivedOn == date && !_db.PostedReceipts.Any(p => p.FeeReceiptId == c.Id))
+                .OrderBy(c => c.ReceiptNo).ToList();
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
+        {
+            Program.ShowError("Could not read the fee receipts. Has sql/fee_posting_install.sql been run on this database?", ex);
+            return;
+        }
+        receipts = receipts.Where(c => !_pendingPosted.Contains(c.Id) && c.Total != 0).ToList();
+        if (receipts.Count == 0) { Inform($"There are no fee receipts on {date:dd/MM/yyyy} left to post."); return; }
+
+        string SeriesOf(FeeChallan c) => c.CollectionTypeId is int t && codes.TryGetValue(t, out var code) ? code : "";
+        var series = map.Where(p => p.Kind == "Series").ToDictionary(p => p.Code);
+        var heads = map.Where(p => p.Kind == "Head").ToDictionary(p => p.Code);
+        var missing = receipts.Select(SeriesOf).Where(s => !series.ContainsKey(s)).Distinct()
+            .Select(s => s.Length == 0 ? "receipts without a mode" : $"the {s} series")
+            .Concat(FeeHeads.Where(h => !heads.ContainsKey(h.Code) && receipts.Any(c => h.Amount(c) != 0)).Select(h => $"the {h.Code} fee head"))
+            .ToList();
+        if (missing.Count > 0) { Inform($"There is no posting account for {string.Join(", ", missing)}. Nothing was posted."); return; }
+
+        var added = 0;
+        var cashAccount = HasCarryLines ? CarryLines().CarriedForward?.Line.AccountId : null;
+        foreach (var group in receipts.GroupBy(SeriesOf).OrderBy(g => series[g.Key].SortOrder))
+        {
+            var s = series[group.Key];
+            var description = Truncate($"{s.Label} R # {Numbers(group.Select(c => c.ReceiptNo ?? 0))}", 255);
+            foreach (var (code, amount) in FeeHeads)
+            {
+                var sum = group.Sum(amount);
+                if (sum == 0) continue;
+                AddFeeLine(heads[code].AccountId, description, -sum);
+            }
+            // Cash received adds to the cash carried forward; money into a bank needs its own debit line.
+            if (s.AccountId != cashAccount) AddFeeLine(s.AccountId, description, group.Sum(c => c.Total));
+        }
+        _pendingPosted.AddRange(receipts.Select(c => c.Id));
+        _dirty = true;
+        ShowTotals();
+        RaiseStatusChanged();
+        Inform($"Added {added} lines for {receipts.Count:N0} fee receipts of {date:dd/MM/yyyy} (Rs {receipts.Sum(c => c.Total):N0}). Press Save to keep them.");
+
+        void AddFeeLine(int accountId, string text, decimal net)
+        {
+            var row = new LineRow(new VoucherLine { AccountId = accountId, Description = text, Source = "Fees" }, _accounts);
+            row.SetNet(net);
+            _list.AddExternal(row);
+            added++;
+        }
+    }
+
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    /// <summary>Receipt numbers as Access wrote them: "1168 - 1179" for a run, "1174,1175,1179" for a few, otherwise first - last.</summary>
+    internal static string Numbers(IEnumerable<int> numbers)
+    {
+        var n = numbers.Distinct().Order().ToList();
+        if (n.Count == 0) return "";
+        if (n.Count == 1) return n[0].ToString();
+        if (n[^1] - n[0] + 1 == n.Count || n.Count > 6) return $"{n[0]} - {n[^1]}";
+        return string.Join(",", n);
+    }
+
+    /// <summary>
+    /// The first day whose fee receipts are posted (earlier days keep the fee lines typed in Access). The Accountant or an Admin sets it
+    /// once; after that only an Admin changes it. Returns false when it was not set.
+    /// </summary>
+    private bool SetPostingStart()
+    {
+        if (_year is not { } year || _db is null) return false;
+        if (!_canEdit || year.FeePostingFrom is not null && !_isAdmin)
+        {
+            Inform(year.FeePostingFrom is { } d ? $"Fee receipts are posted from {d:dd/MM/yyyy}. Only an Admin changes this date." : "Only the Accountant or an Admin sets this date.");
+            return false;
+        }
+        using var form = new KryptonForm
+        {
+            Text = "Fee posting start", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ShowIcon = false, ShowInTaskbar = false, ClientSize = new Size(440, 150),
+        };
+        var picker = new KryptonDateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yyyy", Width = 130, MinDate = year.StartDate, MaxDate = year.EndDate };
+        var last = _db.Vouchers.AsNoTracking().Where(v => v.YearId == year.Id && v.VoucherType == "Daily").Max(v => (DateTime?)v.VoucherDate);
+        picker.Value = year.FeePostingFrom ?? (last is { } l && l < year.EndDate ? l.AddDays(1) : (DateTime.Today < year.StartDate ? year.StartDate : DateTime.Today > year.EndDate ? year.EndDate : DateTime.Today));
+        var text = new KryptonLabel
+        {
+            AutoSize = true, MaximumSize = new Size(410, 0), Location = new Point(14, 12),
+            Text = $"Post fee receipts into the daily vouchers from this day on ({year.Name}). Days before it keep the fee lines typed in Access.",
+        };
+        picker.Location = new Point(14, 62);
+        var ok = new KryptonButton { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(250, 108), Width = 85 };
+        var cancel = new KryptonButton { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(342, 108), Width = 85 };
+        form.Controls.AddRange([text, picker, ok, cancel]);
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+        DateAssist.Attach(picker);
+        if (form.ShowDialog(this) != DialogResult.OK) return false;
+        try
+        {
+            // Saved on its own, so a voucher being changed is not saved with it.
+            using var db = Ctx.Config.CreateContext(Ctx.Session);
+            var stored = db.FinancialYears.Find(year.Id)!;
+            stored.FeePostingFrom = picker.Value.Date;
+            db.SaveChanges();
+        }
+        catch (DbUpdateException ex) { Program.ShowError("Could not save the fee posting start date.", ex); return false; }
+        var entry = _db.Entry(year).Property(y => y.FeePostingFrom);
+        entry.CurrentValue = entry.OriginalValue = picker.Value.Date;
+        return true;
+    }
+
     public override bool SaveChanges()
     {
         if (_db is null || _voucher is null || _loading || !_canEdit) return true;
@@ -847,9 +1038,25 @@ public sealed class VouchersScreen : ScreenBase
         }
         else (v.UpdatedBy, v.UpdatedOn) = (Ctx.Session.UserName, now);
 
+        // The receipts posted into this voucher are marked in the same save, so a receipt is never posted twice.
+        var posted = _pendingPosted.Select(id => new PostedReceipt { FeeReceiptId = id, Voucher = v, PostedBy = user, PostedOn = now }).ToList();
+        _db.PostedReceipts.AddRange(posted);
         try
         {
             _db.SaveChanges();
+        }
+        catch (DbUpdateException) when (posted.Count > 0)
+        {
+            foreach (var p in posted) _db.Entry(p).State = EntityState.Detached;
+            Inform("Some of these fee receipts were posted by someone else meanwhile. Nothing was saved; the voucher will be loaded again, then post the fees again.");
+            _dirty = false;
+            _removed.Clear();
+            _db.ChangeTracker.Clear();
+            var id = v.Id;
+            _voucher = null;
+            Reload();
+            if (id > 0) Open(id);
+            return false;
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -919,7 +1126,11 @@ public sealed class VouchersScreen : ScreenBase
     public override void DeleteRecord()
     {
         if (!Editable || _list is null || _grid.CurrentRow is not { IsNewRow: false } gridRow || gridRow.DataBoundItem is not LineRow row) return;
-        if (row.IsFixed) { Inform("Cash brought or carried forward and posted fee lines cannot be deleted here."); return; }
+        if (row.IsAuto) { Inform("Cash brought or carried forward cannot be deleted."); return; }
+        if (row.IsFee && !_isAdmin) { Inform("Only an Admin can delete a posted fee line."); return; }
+        if (row.IsFee && KryptonMessageBox.Show(this, "This line was posted from the fee receipts. Those receipts stay marked as posted, so posting again " +
+                "will not bring the line back. Delete it?", Title, KryptonMessageBoxButtons.YesNo, KryptonMessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
         if (KryptonMessageBox.Show(this, $"Delete line {row.No}{(row.AccountName.Length > 0 ? $" ({row.AccountName})" : "")}? It is removed when you press Save.",
                 Title, KryptonMessageBoxButtons.YesNo, KryptonMessageBoxIcon.Question) != DialogResult.Yes)
             return;

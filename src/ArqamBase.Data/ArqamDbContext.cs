@@ -39,6 +39,8 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
     public DbSet<FinancialYear> FinancialYears => Set<FinancialYear>();
     public DbSet<Voucher> Vouchers => Set<Voucher>();
     public DbSet<VoucherLine> VoucherLines => Set<VoucherLine>();
+    public DbSet<PostingAccount> PostingAccounts => Set<PostingAccount>();
+    public DbSet<PostedReceipt> PostedReceipts => Set<PostedReceipt>();
     public DbSet<UserScope> UserScopes => Set<UserScope>();
     public DbSet<SalaryHead> SalaryHeads => Set<SalaryHead>();
     public DbSet<SalaryLine> SalaryLines => Set<SalaryLine>();
@@ -372,6 +374,26 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
             e.Property(x => x.StartDate).HasColumnType("date");
             e.Property(x => x.EndDate).HasColumnType("date");
             e.Property(x => x.LockedUpTo).HasColumnType("date");
+            e.Property(x => x.FeePostingFrom).HasColumnType("date");
+        });
+        b.Entity<PostingAccount>(e =>
+        {
+            e.ToTable("acc_PostingAccounts");
+            e.HasKey(x => new { x.Kind, x.Code });
+            e.Property(x => x.Kind).HasMaxLength(10).IsUnicode(false);
+            e.Property(x => x.Code).HasMaxLength(20).IsUnicode(false);
+            e.Property(x => x.Label).HasMaxLength(50);
+            e.Property(x => x.AccountId).HasColumnName("AccountID");
+        });
+        b.Entity<PostedReceipt>(e =>
+        {
+            e.ToTable("acc_PostedReceipts");
+            e.HasKey(x => x.FeeReceiptId);
+            e.Property(x => x.FeeReceiptId).HasColumnName("FeeReceiptID").ValueGeneratedNever();
+            e.Property(x => x.VoucherId).HasColumnName("VoucherID");
+            e.Property(x => x.PostedBy).HasMaxLength(128);
+            e.Property(x => x.PostedOn).HasColumnType("datetime2(0)");
+            e.HasOne(x => x.Voucher).WithMany().HasForeignKey(x => x.VoucherId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<Voucher>(e =>
         {

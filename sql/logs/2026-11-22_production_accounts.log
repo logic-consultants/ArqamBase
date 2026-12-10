@@ -1,0 +1,27 @@
+== 22/11/2026 21:42:34 ArqamBase_be: accounts_install.sql + accounts_import_2026_27.sql (Windows login Administrator)
+
+(4 rows affected)
+
+(5 rows affected)
+
+(1 rows affected)
+Imported: 87 accounts, 117 vouchers, 1872 lines.
+exit code: 0
+
+== Verification, production
+tables|6
+accounts|87
+vouchers|117|30/06/2026|19/11/2026
+lines|1872|44227174.00|44251104.00
+entered-by col|256
+role check|([RoleName]='Accountant' OR [RoleName]='TeacherInCharge' OR [RoleName]='Coordinator' OR [RoleName]='ReadOnly' OR [RoleName]='Admissions' OR [RoleName]='FeeClerk' OR [RoleName]='Admin')
+students|2661
+challans|120578
+
+== Dev reloaded with the same import
+accounts|87
+vouchers|117
+lines|1872|44227174.00|44251104.00
+
+Backup taken before the change (copy-only): C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Backup\ArqamBase_be_before_accounts_2026-11-22.bak
+Source: AccountingDB\ACC_Toba_be_26-27.accdb, saved 21/11/2026 14:19, SHA-256 508B56ADD84CED88EAF250A60E88B9438F3EC4239F87342349C055FE4D4445CB

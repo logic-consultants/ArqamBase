@@ -36,6 +36,72 @@ public class AccessGrid : KryptonDataGridView
 
     public IFilterableList? FilterList => DataSource as IFilterableList;
 
+    // ----- Date cells: a single click pops up a calendar, a double click puts in today (as on every date field, see DateAssist). -----
+
+    private System.Windows.Forms.Timer? _dateTimer;
+    private (int Row, int Col) _dateCell;
+    private bool _dateSkipUp;
+
+    /// <summary>Whether the cell holds a date and may be typed in.</summary>
+    private bool IsEditableDateCell(int row, int col)
+    {
+        if (ReadOnly || row < 0 || col < 0 || row >= Rows.Count || col >= Columns.Count) return false;
+        var column = Columns[col];
+        if (column.ReadOnly || column is DataGridViewCheckBoxColumn or DataGridViewComboBoxColumn or DataGridViewLinkColumn or DataGridViewButtonColumn || Rows[row].Cells[col].ReadOnly) return false;
+        var type = Nullable.GetUnderlyingType(column.ValueType ?? typeof(object)) ?? column.ValueType;
+        if (type != typeof(DateTime) && !(column.DefaultCellStyle.Format?.StartsWith("dd/MM/yyyy") ?? false)) return false;
+        return CanEditCell?.Invoke(row, col) != false;
+    }
+
+    protected override void OnCellMouseDown(DataGridViewCellMouseEventArgs e)
+    {
+        base.OnCellMouseDown(e);
+        if (e.Button != MouseButtons.Left || e.Clicks < 2) return;
+        _dateTimer?.Stop();
+        _dateSkipUp = true;
+        if (IsEditableDateCell(e.RowIndex, e.ColumnIndex)) PutDate(e.RowIndex, e.ColumnIndex, DateTime.Today);
+    }
+
+    protected override void OnCellMouseUp(DataGridViewCellMouseEventArgs e)
+    {
+        base.OnCellMouseUp(e);
+        if (e.Button != MouseButtons.Left) return;
+        if (_dateSkipUp) { _dateSkipUp = false; return; }
+        if (!IsEditableDateCell(e.RowIndex, e.ColumnIndex)) return;
+        _dateCell = (e.RowIndex, e.ColumnIndex);
+        if (_dateTimer is null)
+        {
+            _dateTimer = new System.Windows.Forms.Timer { Interval = SystemInformation.DoubleClickTime };
+            _dateTimer.Tick += (_, _) => { _dateTimer.Stop(); ShowDateCalendar(); };
+        }
+        _dateTimer.Start();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        _dateTimer?.Stop();
+        base.OnKeyDown(e);
+    }
+
+    private void ShowDateCalendar()
+    {
+        var (row, col) = _dateCell;
+        if (IsDisposed || IsCurrentCellInEditMode || !IsEditableDateCell(row, col)) return;
+        var current = Rows[row].Cells[col].Value switch { DateTime d => d, var v => ColumnFilter.ParseDate(v?.ToString() ?? "") };
+        var rect = RectangleToScreen(GetCellDisplayRectangle(col, row, false));
+        DateAssist.Show(this, rect, current, d => { if (IsEditableDateCell(row, col)) PutDate(row, col, d); });
+    }
+
+    /// <summary>Puts a date in the cell as if typed, so the screen's own parsing and checks run.</summary>
+    private void PutDate(int row, int col, DateTime date)
+    {
+        CurrentCell = Rows[row].Cells[col];
+        if (!BeginEdit(true) || EditingControl is null) return;
+        EditingControl.Text = date.ToString("dd/MM/yyyy");
+        NotifyCurrentCellDirty(true);
+        EndEdit();
+    }
+
     /// <summary>Whether the headings have the filter arrow and menu (off for small summary grids).</summary>
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool ShowFilters { get; set; } = true;
@@ -206,7 +272,7 @@ public class AccessGrid : KryptonDataGridView
     protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
     {
         base.OnCellPainting(e);
-        if (e.RowIndex != -1 || e.ColumnIndex < 0 || e.Graphics is null || !ShowFilters)
+        if (e.RowIndex != -1 || e.ColumnIndex < 0 || e.Graphics is null || !ShowFilters || Columns[e.ColumnIndex].DataPropertyName.Length == 0)
             return;
 
         if (!e.Handled)

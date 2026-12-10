@@ -20,6 +20,17 @@ public sealed class UserSession : IDisposable
     /// <summary>The departments (coordinator) or classes and sections (teacher in charge) this user looks after.</summary>
     public IReadOnlyList<UserScope> Scopes { get; init; } = [];
 
+    /// <summary>This role's rights per screen as set on the Permissions screen (screens without a row keep the built-in rights).</summary>
+    public IReadOnlyDictionary<string, (bool View, bool Change)> ScreenRights { get; init; } = new Dictionary<string, (bool, bool)>();
+
+    /// <summary>Whether this user sees a screen: an Admin always; otherwise as set on the Permissions screen, else by its area.</summary>
+    public bool CanViewScreen(string screenKey, AppArea? area) =>
+        IsAdmin || (ScreenRights.TryGetValue(screenKey, out var r) ? r.View : area is not { } a || CanView(a));
+
+    /// <summary>Whether this user may change data on a screen: an Admin always; otherwise as set on the Permissions screen, else by its area.</summary>
+    public bool CanChange(string screenKey, AppArea area) =>
+        IsAdmin || (ScreenRights.TryGetValue(screenKey, out var r) ? r.View && r.Change : CanEdit(area));
+
     public static string RoleLabel(AppRole role) => role switch
     {
         AppRole.FeeClerk => "Fee clerk",

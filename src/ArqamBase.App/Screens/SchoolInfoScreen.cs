@@ -24,7 +24,7 @@ public sealed class SchoolInfoScreen : ScreenBase
 
     public SchoolInfoScreen(ScreenContext ctx) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Setup);
+        _canEdit = ctx.Session.CanChange("schoolinfo", AppArea.Setup);
 
         var fields = new FieldPanel(4);
         fields.Add("Campus name", Inputs.Text(_bs, nameof(Campus.Name)), 2);

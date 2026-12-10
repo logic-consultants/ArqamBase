@@ -1,5 +1,6 @@
 using ArqamBase.App.Core;
 using ArqamBase.App.Screens;
+using ArqamBase.Data;
 
 namespace ArqamBase.App.Shell;
 
@@ -46,18 +47,47 @@ public static class ScreenCatalog
 
         new("setuplists", "Setup lists", "Setup", Icons.Grid, 1, Create: c => new SetupListsScreen(c)),
         new("schoolinfo", "School information", "Setup", Icons.School, 2, "CampusInfo", c => new SchoolInfoScreen(c)),
+        new("permissions", "Permissions", "Setup", Icons.Lock, 9, Create: c => new PermissionsScreen(c), AdminOnly: true),
         new("settings", "Settings", "Setup", Icons.Settings, 1, Create: c => new SettingsScreen(c)),
     ];
 
     public static ScreenInfo Get(string key) => All.First(s => s.Key == key);
 
     /// <summary>The screens this user sees in the navigation pane, ribbon and dashboard.</summary>
-    public static IEnumerable<ScreenInfo> For(UserSession session) => All.Where(s => (!s.AdminOnly || session.IsAdmin) && (Area(s) is not { } area || session.CanView(area)));
+    public static IEnumerable<ScreenInfo> For(UserSession session) =>
+        All.Where(s => (!s.AdminOnly || session.IsAdmin) && (!IsGrantable(s) || session.CanViewScreen(s.Key, Area(s))));
+
+    /// <summary>
+    /// Screens whose rights an Admin sets on the Permissions screen. The dashboard and Settings are everyone's;
+    /// Admin-only screens stay Admin-only.
+    /// </summary>
+    public static bool IsGrantable(ScreenInfo s) => !s.AdminOnly && Area(s) is not null;
+
+    /// <summary>Screens where "Change" means something: they check it before saving. On the others the Change tick is not offered.</summary>
+    public static bool HasChangeRight(ScreenInfo s) => s.Key is "students" or "family" or "ledger" or "attendance" or "staffattendance"
+        or "holidays" or "staff" or "vouchers" or "coa" or "accledger" or "setuplists" or "schoolinfo";
+
+    /// <summary>Why a screen has no Change tick, shown on the Permissions screen.</summary>
+    public static string NoChangeReason(ScreenInfo s) => s.Key switch
+    {
+        "feedef" or "periodicfee" => "Changes here: Admin only",
+        _ when s.Create is null => "Screen not built yet",
+        _ => "Nothing to change on this screen",
+    };
+
+    /// <summary>What a role had before any Permissions screen setting: these are also the defaults the screen starts from.</summary>
+    public static (bool View, bool Change) BuiltIn(ScreenInfo s, AppRole role)
+    {
+        var probe = new UserSession { UserName = "", DisplayName = "", Role = role, SqlLoginName = "" };
+        var area = Area(s);
+        var view = !s.AdminOnly && (area is not { } a || probe.CanView(a));
+        return (view, view && area is { } b && HasChangeRight(s) && probe.CanEdit(b));
+    }
 
     /// <summary>The area a screen belongs to; none for the dashboard and Settings, which everyone has.</summary>
-    private static AppArea? Area(ScreenInfo s) => s.Key switch
+    public static AppArea? Area(ScreenInfo s) => s.Key switch
     {
-        "dashboard" or "settings" => null,
+        "dashboard" or "settings" or "permissions" => null,
         "holidays" => AppArea.Setup,
         "staffattendance" or "staffschedule" => AppArea.Staff,
         _ => s.Group switch

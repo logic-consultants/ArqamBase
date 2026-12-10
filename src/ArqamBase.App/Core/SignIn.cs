@@ -105,6 +105,7 @@ public static class SignIn
                 CreatedFirstAdmin = createdAdmin,
                 MustChangePassword = user.MustChangePassword,
                 Scopes = ReadScopes(db, user),
+                ScreenRights = ReadScreenRights(db, user),
             }, SignInProblem.None, "");
         }
         finally
@@ -117,6 +118,18 @@ public static class SignIn
     /// A coordinator's departments or a teacher's classes. Before attendance_roles_install.sql has run there is no table,
     /// and nobody can have one of those roles anyway.
     /// </summary>
+    /// <summary>The role's rights from the Permissions screen; none (built-in rights) for an Admin or before the table exists.</summary>
+    private static Dictionary<string, (bool View, bool Change)> ReadScreenRights(ArqamDbContext db, AppUser user)
+    {
+        if (user.Role == AppRole.Admin) return [];
+        try
+        {
+            return db.RolePermissions.AsNoTracking().Where(p => p.RoleName == user.RoleName)
+                .ToDictionary(p => p.ScreenKey, p => (p.CanView, p.CanChange));
+        }
+        catch (SqlException) { return []; }
+    }
+
     private static List<UserScope> ReadScopes(ArqamDbContext db, AppUser user)
     {
         if (user.Role is not (AppRole.Coordinator or AppRole.TeacherInCharge)) return [];

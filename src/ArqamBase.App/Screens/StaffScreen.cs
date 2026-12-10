@@ -53,7 +53,7 @@ public sealed class StaffScreen : ScreenBase
 
     public StaffScreen(ScreenContext ctx) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Staff);
+        _canEdit = ctx.Session.CanChange("staff", AppArea.Staff);
         _isAdmin = ctx.Session.IsAdmin;
         _store = new StaffDocumentStore(ctx.Config, ctx.Session);
         _show.Items.AddRange(["Working staff", "Staff who left", "All staff"]);

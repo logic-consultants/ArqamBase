@@ -186,7 +186,7 @@ public sealed class VouchersScreen : ScreenBase
 
     public VouchersScreen(ScreenContext ctx) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Accounts);
+        _canEdit = ctx.Session.CanChange("vouchers", AppArea.Accounts);
         _isAdmin = ctx.Session.IsAdmin;
 
         // ----- Left -----

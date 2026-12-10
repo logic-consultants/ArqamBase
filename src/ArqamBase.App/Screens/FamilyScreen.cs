@@ -45,7 +45,7 @@ public sealed class FamilyScreen : ScreenBase
 
     public FamilyScreen(ScreenContext ctx) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Students);
+        _canEdit = ctx.Session.CanChange("family", AppArea.Students);
         _fields = new FamilyFields(_canEdit, showFlag: false);
 
         _show.Items.AddRange(["Families with children in school", "Flagged families", "All families"]);

@@ -42,6 +42,7 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
     public DbSet<PostingAccount> PostingAccounts => Set<PostingAccount>();
     public DbSet<PostedReceipt> PostedReceipts => Set<PostedReceipt>();
     public DbSet<UserScope> UserScopes => Set<UserScope>();
+    public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<SalaryHead> SalaryHeads => Set<SalaryHead>();
     public DbSet<SalaryLine> SalaryLines => Set<SalaryLine>();
     public DbSet<StaffAdvance> StaffAdvances => Set<StaffAdvance>();
@@ -519,6 +520,16 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
             e.Ignore(x => x.HasPassword);
             e.Ignore(x => x.IsLocked);
             e.Ignore(x => x.PasswordState);
+        });
+
+        b.Entity<RolePermission>(e =>
+        {
+            e.ToTable("AppRolePermissions");
+            e.HasKey(x => new { x.RoleName, x.ScreenKey });
+            e.Property(x => x.RoleName).HasMaxLength(20).IsUnicode(false);
+            e.Property(x => x.ScreenKey).HasMaxLength(40).IsUnicode(false);
+            e.Property(x => x.ChangedBy).HasMaxLength(50);
+            e.Property(x => x.ChangedOn).HasColumnType("datetime2(0)");
         });
 
         MapStudents(b);

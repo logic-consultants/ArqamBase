@@ -272,7 +272,7 @@ public class AccessGrid : KryptonDataGridView
     protected override void OnCellPainting(DataGridViewCellPaintingEventArgs e)
     {
         base.OnCellPainting(e);
-        if (e.RowIndex != -1 || e.ColumnIndex < 0 || e.Graphics is null || !ShowFilters)
+        if (e.RowIndex != -1 || e.ColumnIndex < 0 || e.Graphics is null || !ShowFilters || Columns[e.ColumnIndex].DataPropertyName.Length == 0)
             return;
 
         if (!e.Handled)

@@ -118,7 +118,10 @@ public sealed class MessageSender(MessageSettings settings) : IMessageSender
 
     private HttpRequestMessage WppRequest(HttpMethod method, string action, object? body = null)
     {
-        var url = $"{settings.ServerUrl!.Trim().TrimEnd('/')}/api/{Uri.EscapeDataString(settings.Instance!.Trim())}/{action}";
+        // The address may be given with or without the gateway's /api part.
+        var server = settings.ServerUrl!.Trim().TrimEnd('/');
+        if (server.EndsWith("/api", StringComparison.OrdinalIgnoreCase)) server = server[..^4];
+        var url = $"{server}/api/{Uri.EscapeDataString(settings.Instance!.Trim())}/{action}";
         var request = new HttpRequestMessage(method, url);
         if (body is not null) request.Content = JsonContent.Create(body);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey!.Trim());

@@ -110,6 +110,20 @@ public class CalendarDay
 
 public enum AppRole { Admin, FeeClerk, Admissions, ReadOnly, Coordinator, TeacherInCharge, Accountant }
 
+/// <summary>
+/// What a role may do on one screen (table AppRolePermissions), set by an Admin on the Permissions screen.
+/// A screen with no row keeps the app's built-in rights for that role; the Admin role is never stored.
+/// </summary>
+public class RolePermission
+{
+    public string RoleName { get; set; } = "";
+    public string ScreenKey { get; set; } = "";
+    public bool CanView { get; set; }
+    public bool CanChange { get; set; }
+    public string? ChangedBy { get; set; }
+    public DateTime? ChangedOn { get; set; }
+}
+
 public class AppUser
 {
     public string UserName { get; set; } = "";

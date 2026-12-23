@@ -62,7 +62,7 @@ public sealed class StudentsScreen : ScreenBase
 
     public StudentsScreen(ScreenContext ctx) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Students);
+        _canEdit = ctx.Session.CanChange("students", AppArea.Students);
         _family = new FamilyFields(_canEdit);
         _store = new StudentDocumentStore(ctx.Config, ctx.Session);
 

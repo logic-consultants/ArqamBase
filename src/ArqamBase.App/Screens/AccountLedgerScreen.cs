@@ -72,7 +72,7 @@ public sealed class AccountLedgerScreen : ScreenBase
 
     public AccountLedgerScreen(ScreenContext ctx) : base(ctx)
     {
-        _canTick = ctx.Session.CanEdit(AppArea.Accounts);
+        _canTick = ctx.Session.CanChange("accledger", AppArea.Accounts);
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, BackColor = Color.Transparent, WrapContents = false };
         bar.Controls.AddRange([Caption("Account"), _account, Caption("From"), _from, Caption("To"), _to, _search, _clear]);

@@ -60,7 +60,7 @@ public sealed class ChartOfAccountsScreen : ScreenBase
 
     public ChartOfAccountsScreen(ScreenContext ctx) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Accounts);
+        _canEdit = ctx.Session.CanChange("coa", AppArea.Accounts);
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, BackColor = Color.Transparent, WrapContents = false };
         bar.Controls.AddRange([_search, _activeOnly, _hideZero, _clear, _info]);

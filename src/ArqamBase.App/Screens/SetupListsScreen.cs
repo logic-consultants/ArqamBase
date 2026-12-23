@@ -25,7 +25,7 @@ public sealed class SetupListsScreen : ScreenBase
 
     public SetupListsScreen(ScreenContext ctx, string? startList = null) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Setup);
+        _canEdit = ctx.Session.CanChange(startList == "Holidays" ? "holidays" : "setuplists", AppArea.Setup);
         _editors = ListEditor.All(ctx.Session, ctx.Config);
 
         foreach (var e in _editors)

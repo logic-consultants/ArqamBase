@@ -76,7 +76,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
 
     public StaffAttendanceScreen(ScreenContext ctx) : base(ctx)
     {
-        _canEdit = ctx.Session.CanEdit(AppArea.Staff);
+        _canEdit = ctx.Session.CanChange("staffattendance", AppArea.Staff);
         _date.Value = DateTime.Today;
         _date.MaxDate = DateTime.Today;
         _campus.Items.Add(AllCampuses);

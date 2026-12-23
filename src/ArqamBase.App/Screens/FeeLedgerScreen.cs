@@ -104,9 +104,9 @@ public sealed class FeeLedgerScreen : ScreenBase
 
     public FeeLedgerScreen(ScreenContext ctx) : base(ctx)
     {
-        _canReceive = ctx.Session.CanEdit(AppArea.Fees);
+        _canReceive = ctx.Session.CanChange("ledger", AppArea.Fees);
         _isAdmin = ctx.Session.IsAdmin;
-        _canChangeFees = _isAdmin || ctx.Session.Role is AppRole.FeeClerk or AppRole.Accountant;
+        _canChangeFees = _isAdmin || (_canReceive && ctx.Session.Role is AppRole.FeeClerk or AppRole.Accountant);
 
         // Header: find box, then the student and the totals (drawn).
         _find.KeyDown += FindKeyDown;

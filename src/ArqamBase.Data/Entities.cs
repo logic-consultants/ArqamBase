@@ -108,7 +108,7 @@ public class CalendarDay
     public string DayName => Date.ToString("dddd");
 }
 
-public enum AppRole { Admin, FeeClerk, Admissions, ReadOnly, Coordinator, TeacherInCharge, Accountant }
+public enum AppRole { Admin, Manager, FeeClerk, Admissions, ReadOnly, Coordinator, TeacherInCharge, Accountant }
 
 /// <summary>
 /// What a role may do on one screen (table AppRolePermissions), set by an Admin on the Permissions screen.

@@ -45,6 +45,7 @@ public static class MessageOut
     public static async Task<(string Status, string? Detail)> SendOneAsync(AppConfig config, UserSession session, IMessageSender sender, MessageRow row,
         MessageChannel channel, string to, string subject, string body, MessageFile? file, bool test, CancellationToken stop)
     {
+        stop.ThrowIfCancellationRequested();
         // WhatsApp shows *bold*; email and SMS do not. An SMS carries no file.
         var text = channel == MessageChannel.WhatsApp ? body : MessageText.ForEmail(body);
         if (channel == MessageChannel.Sms) file = null;
@@ -52,16 +53,16 @@ public static class MessageOut
         string? detail;
         try
         {
+            // Once started it is not stopped half way: it may already have gone out, and must be logged.
             detail = channel switch
             {
-                MessageChannel.WhatsApp => await sender.WhatsAppAsync(to, text, file, stop),
-                MessageChannel.Email => await sender.EmailAsync(to, subject, text, file, stop),
-                _ => await sender.SmsAsync(to, text, stop),
+                MessageChannel.WhatsApp => await sender.WhatsAppAsync(to, text, file, CancellationToken.None),
+                MessageChannel.Email => await sender.EmailAsync(to, subject, text, file, CancellationToken.None),
+                _ => await sender.SmsAsync(to, text, CancellationToken.None),
             };
             status = test ? "Test" : "Sent";
         }
-        catch (MessageSendException ex) { (status, detail) = ("Failed", ex.Message); }
-        catch (HttpRequestException ex) { (status, detail) = ("Failed", ex.Message); }
+        catch (Exception ex) { (status, detail) = ("Failed", ex.Message); } // any failure, such as a mistyped email address
 
         try
         {

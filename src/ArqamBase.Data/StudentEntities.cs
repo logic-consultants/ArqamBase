@@ -200,3 +200,32 @@ public class Campus : ISoftDelete
     /// <summary>The phone numbers that are filled in, e.g. "046-2516811, 0300-1234567".</summary>
     public string Phones => string.Join(", ", new[] { Phone1, Phone2, Phone3 }.Where(p => !string.IsNullOrWhiteSpace(p)));
 }
+
+/// <summary>
+/// One student's move to another class, or passing out (table tblClassPromotions). Students promoted together share a
+/// <see cref="BatchId"/>; the Old… values are what the student's record said before, for Undo last.
+/// </summary>
+public class ClassPromotion
+{
+    public int Id { get; set; }
+    public Guid BatchId { get; set; }
+    public DateTime PromotedOn { get; set; }
+    public string PromotedBy { get; set; } = "";
+    public DateTime PromotionDate { get; set; }
+    public int StudentId { get; set; }
+    public int FromClassId { get; set; }
+    public int? FromSectionId { get; set; }
+    /// <summary>None when the student passed out.</summary>
+    public int? ToClassId { get; set; }
+    public int? ToSectionId { get; set; }
+    public string? OldPromotionDate { get; set; }
+    public double? OldPreviousClass { get; set; }
+    public string? OldLeavingType { get; set; }
+    public DateTime? OldLeavingDate { get; set; }
+    public string? OldLeavingReason { get; set; }
+    /// <summary>The monthly fee before and after; none when the fee was not changed.</summary>
+    public int? OldFee { get; set; }
+    public int? NewFee { get; set; }
+    public DateTime? UndoneOn { get; set; }
+    public string? UndoneBy { get; set; }
+}

@@ -43,6 +43,7 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
     public DbSet<PostedReceipt> PostedReceipts => Set<PostedReceipt>();
     public DbSet<UserScope> UserScopes => Set<UserScope>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
+    public DbSet<ClassPromotion> ClassPromotions => Set<ClassPromotion>();
     public DbSet<SalaryHead> SalaryHeads => Set<SalaryHead>();
     public DbSet<SalaryLine> SalaryLines => Set<SalaryLine>();
     public DbSet<StaffAdvance> StaffAdvances => Set<StaffAdvance>();
@@ -520,6 +521,27 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
             e.Ignore(x => x.HasPassword);
             e.Ignore(x => x.IsLocked);
             e.Ignore(x => x.PasswordState);
+        });
+
+        b.Entity<ClassPromotion>(e =>
+        {
+            e.ToTable("tblClassPromotions");
+            e.Property(x => x.Id).HasColumnName("PromotionID");
+            e.Property(x => x.BatchId).HasColumnName("BatchID");
+            e.Property(x => x.PromotedOn).HasColumnType("datetime2(0)");
+            e.Property(x => x.PromotedBy).HasMaxLength(50);
+            e.Property(x => x.PromotionDate).HasColumnType("date");
+            e.Property(x => x.StudentId).HasColumnName("StudentID");
+            e.Property(x => x.FromClassId).HasColumnName("FromClassID");
+            e.Property(x => x.FromSectionId).HasColumnName("FromSectionID");
+            e.Property(x => x.ToClassId).HasColumnName("ToClassID");
+            e.Property(x => x.ToSectionId).HasColumnName("ToSectionID");
+            e.Property(x => x.OldPromotionDate).HasMaxLength(255);
+            e.Property(x => x.OldLeavingType).HasMaxLength(255);
+            e.Property(x => x.OldLeavingDate).HasColumnType("date");
+            e.Property(x => x.OldLeavingReason).HasMaxLength(255);
+            e.Property(x => x.UndoneOn).HasColumnType("datetime2(0)");
+            e.Property(x => x.UndoneBy).HasMaxLength(50);
         });
 
         b.Entity<RolePermission>(e =>

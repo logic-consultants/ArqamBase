@@ -102,7 +102,7 @@ public sealed class MonthlyAttendanceReport : ReportView
         _classes.Changed += (_, _) => Apply();
         Hint = "P present, A absent, L leave, T late (counts as present), H holiday or Sunday; a blank day was not taken. Students on roll and any marked that month.";
         Grid.AddText(nameof(Row.Cc), "CC", 55);
-        Grid.AddText(nameof(Row.Name), "Name", 170, fill: true);
+        AddNameColumn(Grid);
         Grid.AddText(nameof(Row.ClassName), "Class", 80);
         Grid.AddText(nameof(Row.SectionName), "Section", 70);
         AddDayColumns(Grid);
@@ -111,6 +111,19 @@ public sealed class MonthlyAttendanceReport : ReportView
         AddNumber(nameof(Row.Leave), "L", 40);
         AddNumber(nameof(Row.Late), "T", 40);
         AddNumber(nameof(Row.Percent), "%", 45, sum: false);
+    }
+
+    /// <summary>
+    /// The name, at a fixed width: the day columns leave a fill column no room, and it shrinks to nothing (Krypton drops
+    /// its minimum width when the data is bound).
+    /// </summary>
+    internal static void AddNameColumn(AccessGrid grid) => grid.AddText(nameof(Row.Name), "Name", 200);
+
+    /// <summary>Binds the rows and keeps the name in place while the days are scrolled. Frozen only after binding: Krypton swaps the columns then, which fails on a frozen one.</summary>
+    internal static void BindRegister(AccessGrid grid, FilterBindingList<Row> list)
+    {
+        grid.Bind(list);
+        grid.Columns[nameof(Row.Name)]!.Frozen = true;
     }
 
     /// <summary>Columns D1 to D31 for the days of the month, coloured by mark.</summary>
@@ -222,7 +235,7 @@ public sealed class MonthlyAttendanceReport : ReportView
             })
             .OrderBy(r => r.ClassSort).ThenBy(r => r.SectionName).ThenBy(r => r.Name).ToList();
         _list = new FilterBindingList<Row>(rows);
-        Grid.Bind(_list);
+        BindRegister(Grid, _list);
         RaiseStatusChanged();
     }
 }

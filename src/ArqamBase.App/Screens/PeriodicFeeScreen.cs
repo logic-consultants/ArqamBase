@@ -65,7 +65,7 @@ public sealed class PeriodicFeeScreen : ScreenBase
     private readonly AccessGrid _grid = new();
     private readonly KryptonButton _preview = new() { Text = "Preview" };
     private readonly KryptonButton _generate = new() { Text = "Generate fees", Enabled = false };
-    private readonly bool _isAdmin;
+    private readonly bool _canChange;
     private readonly IReadOnlyList<ScreenCommandGroup> _commands;
     private List<(int Id, int? DepartmentId, string Name, string Sort)> _classes = [];
     private Dictionary<int, int?> _departmentSchool = [];
@@ -78,7 +78,7 @@ public sealed class PeriodicFeeScreen : ScreenBase
 
     public PeriodicFeeScreen(ScreenContext ctx) : base(ctx)
     {
-        _isAdmin = ctx.Session.IsAdmin;
+        _canChange = ctx.Session.CanChange("periodicfee", AppArea.Fees);
         var month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
         for (var m = month.AddMonths(-3); m <= month.AddMonths(3); m = m.AddMonths(1)) _period.Items.Add(new PeriodItem(m));
         _period.SelectedIndex = DateTime.Today.Day >= 20 ? 4 : 3; // late in the month: next month's fee
@@ -133,12 +133,12 @@ public sealed class PeriodicFeeScreen : ScreenBase
         var note = new KryptonLabel
         {
             Dock = DockStyle.Fill, Padding = new Padding(0, 4, 0, 0),
-            Text = _isAdmin ? "Amounts left at 0 come from each student's fee definition. Change an amount for one class in the list. Nothing is saved until you press Generate fees."
-                            : "Only an Admin can generate fees. You can preview them.",
+            Text = _canChange ? "Amounts left at 0 come from each student's fee definition. Change an amount for one class in the list. Nothing is saved until you press Generate fees."
+                            : "You can view this screen, but not generate fees. You can still preview them.",
             StateCommon = { ShortText = { Color1 = Theme.Muted } }
         };
         footer.Controls.AddRange([note, _preview, new Panel { Dock = DockStyle.Right, Width = 8 }, _generate]);
-        _generate.Visible = _isAdmin;
+        _generate.Visible = _canChange;
 
         var body = new KryptonPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 0, 0) };
         body.Controls.Add(_grid);
@@ -181,7 +181,7 @@ public sealed class PeriodicFeeScreen : ScreenBase
         }
         _grid.AddText(nameof(ClassRow.Status), "Status", 150, readOnly: true);
         foreach (DataGridViewColumn c in _grid.Columns) c.SortMode = DataGridViewColumnSortMode.NotSortable;
-        _grid.ReadOnly = !_isAdmin;
+        _grid.ReadOnly = !_canChange;
         _grid.CanEditCell = (row, column) =>
             row >= 0 && _grid.Rows[row].DataBoundItem is ClassRow { IsTotal: false } && Choice(_grid.Columns[column].DataPropertyName)?.Checked == true;
         _grid.CellValueChanged += (_, _) => { if (!_computing) Compute(); };
@@ -435,7 +435,7 @@ public sealed class PeriodicFeeScreen : ScreenBase
         if (fines.Count > 0) notes.Add($"A fine is added to {fines.Count} earlier unpaid challans that have no fine yet.");
         _banner.Text = string.Join("\n", notes);
         _banner.Visible = notes.Count > 0;
-        _generate.Enabled = _isAdmin && (_planned.Count > 0 || _fines.Count > 0);
+        _generate.Enabled = _canChange && (_planned.Count > 0 || _fines.Count > 0);
         _grid.Invalidate();
         _computing = false;
         RaiseStatusChanged();
@@ -445,7 +445,7 @@ public sealed class PeriodicFeeScreen : ScreenBase
 
     private void Generate()
     {
-        if (!_isAdmin) { Inform("Only an Admin can generate fees."); return; }
+        if (!_canChange) { Inform("You can view this screen, but not generate fees. An Admin sets this on the Permissions screen."); return; }
         _grid.EndEdit();
         if (_rows is null || _plannedPeriod != Period) { Inform("Press Preview first."); return; }
         if (_planned.Count == 0 && _fines.Count == 0) { Inform("There is nothing to generate."); return; }
@@ -513,7 +513,7 @@ public sealed class PeriodicFeeScreen : ScreenBase
     /// <summary>Removes the unpaid challans of a generated batch (they are marked deleted, as when deleting one challan).</summary>
     private void RemoveBatch()
     {
-        if (!_isAdmin) { Inform("Only an Admin can remove a batch."); return; }
+        if (!_canChange) { Inform("You can view this screen, but not remove a batch. An Admin sets this on the Permissions screen."); return; }
         List<Batch> batches;
         try
         {

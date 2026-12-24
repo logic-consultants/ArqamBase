@@ -380,7 +380,7 @@ internal sealed class UsersEditor(UserSession session, AppConfig config) : ListE
 
     private string ScopeText(AppUser user)
     {
-        if (user.Role is not (AppRole.Coordinator or AppRole.TeacherInCharge)) return user.Role == AppRole.Admin || user.Role == AppRole.Admissions ? "All classes" : "";
+        if (user.Role is not (AppRole.Coordinator or AppRole.TeacherInCharge)) return user.Role is AppRole.Admin or AppRole.Manager or AppRole.Admissions ? "All classes" : "";
         var mine = _scopes.Where(s => string.Equals(s.UserName, user.UserName, StringComparison.OrdinalIgnoreCase)).ToList();
         var parts = user.Role == AppRole.Coordinator
             ? mine.Where(s => s.DepartmentId is not null).Select(s => _departments.GetValueOrDefault(s.DepartmentId!.Value, "?"))
@@ -403,7 +403,7 @@ internal sealed class UsersEditor(UserSession session, AppConfig config) : ListE
         if (Current(grid) is not { } user || string.IsNullOrWhiteSpace(user.UserName)) { Say("Select a user first."); return; }
         if (user.Role is not (AppRole.Coordinator or AppRole.TeacherInCharge))
         {
-            Say("Only coordinators and teachers in charge are assigned. Admins and the Admissions office mark every class; other roles do not mark attendance.");
+            Say("Only coordinators and teachers in charge are assigned. Admins, Managers and the Admissions office mark every class; other roles do not mark attendance.");
             return;
         }
         if (_db is null || _db.Entry(user).State is EntityState.Added or EntityState.Detached) { Say($"Save {user.UserName} first, then assign."); return; }

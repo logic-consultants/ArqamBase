@@ -41,11 +41,11 @@ public sealed class PermissionsScreen : ScreenBase
              + "Admins always have every right. Admin-only screens (salaries, advances, messages, Permissions) are not listed.",
         StateCommon = { ShortText = { Color1 = Theme.Muted } }
     };
-    private readonly KryptonTextBox _search = new() { Width = 260, CueHint = { CueHintText = "Search area or screen" } };
-    private readonly KryptonButton _save = new() { Text = "Save", Width = 90 };
-    private readonly KryptonButton _undo = new() { Text = "Undo changes", Width = 110 };
-    private readonly KryptonButton _reset = new() { Text = "Reset to built-in", AutoSize = true };
-    private readonly KryptonButton _clear = new() { Text = "Clear filters", AutoSize = true };
+    private readonly KryptonTextBox _search = new() { Width = 260, Margin = new Padding(0, 4, Bar.Gap, 3), CueHint = { CueHintText = "Search area or screen" } };
+    private readonly KryptonButton _save = Bar.Button("Save");
+    private readonly KryptonButton _undo = Bar.Button("Undo changes");
+    private readonly KryptonButton _reset = Bar.Button("Reset to built-in");
+    private readonly KryptonButton _clear = Bar.Button("Clear filters");
     private readonly AccessGrid _grid = new()
     {
         AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false, MultiSelect = false,

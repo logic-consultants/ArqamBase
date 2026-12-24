@@ -25,11 +25,18 @@ public sealed class UserSession : IDisposable
 
     /// <summary>Whether this user sees a screen: an Admin always; otherwise as set on the Permissions screen, else by its area.</summary>
     public bool CanViewScreen(string screenKey, AppArea? area) =>
-        IsAdmin || (ScreenRights.TryGetValue(screenKey, out var r) ? r.View : area is not { } a || CanView(a));
+        IsAdmin || (ScreenRights.TryGetValue(screenKey, out var r) ? r.View : BuiltInView(screenKey, area));
 
     /// <summary>Whether this user may change data on a screen: an Admin always; otherwise as set on the Permissions screen, else by its area.</summary>
     public bool CanChange(string screenKey, AppArea area) =>
-        IsAdmin || (ScreenRights.TryGetValue(screenKey, out var r) ? r.View && r.Change : CanEdit(area));
+        IsAdmin || (ScreenRights.TryGetValue(screenKey, out var r) ? r.View && r.Change : BuiltInChange(screenKey, area));
+
+    // Rights before any Permissions screen setting: by area, but for these screens.
+    private bool BuiltInView(string screenKey, AppArea? area) => screenKey == "sendmessage"
+        ? Role is AppRole.Manager or AppRole.Accountant or AppRole.Coordinator
+        : area is not { } a || CanView(a);
+
+    private bool BuiltInChange(string screenKey, AppArea area) => screenKey is "feedef" or "periodicfee" ? Role == AppRole.Manager : CanEdit(area);
 
     public static string RoleLabel(AppRole role) => role switch
     {
@@ -43,6 +50,7 @@ public sealed class UserSession : IDisposable
     public bool CanEdit(AppArea area) => Role switch
     {
         AppRole.Admin => true,
+        AppRole.Manager => area != AppArea.Accounts,
         AppRole.FeeClerk => area == AppArea.Fees,
         AppRole.Admissions => area is AppArea.Students or AppArea.Attendance,
         AppRole.Coordinator or AppRole.TeacherInCharge => area == AppArea.Attendance,
@@ -52,7 +60,7 @@ public sealed class UserSession : IDisposable
 
     /// <summary>
     /// Which areas the user sees. A coordinator sees students, attendance and their reports, a teacher in charge only
-    /// attendance. The accounts are seen only by an Admin, the Accountant and read-only users. Everyone else sees the rest.
+    /// attendance. The accounts are seen only by an Admin, the Accountant and read-only users. Everyone else, a Manager too, sees the rest.
     /// </summary>
     public bool CanView(AppArea area) => Role switch
     {

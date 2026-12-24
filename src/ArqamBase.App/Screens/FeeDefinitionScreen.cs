@@ -48,7 +48,7 @@ public sealed class FeeDefinitionScreen : ScreenBase
     private readonly ComboBox _section = new() { Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly KryptonCheckBox _left = new() { Text = "Show left students", AutoSize = true, Margin = new Padding(8, 6, 0, 0) };
     private readonly AccessGrid _grid = new();
-    private readonly bool _isAdmin;
+    private readonly bool _canChange;
     private readonly IReadOnlyList<ScreenCommandGroup> _commands;
     private ArqamDbContext? _db;
     private FilterBindingList<Row>? _list;
@@ -59,10 +59,10 @@ public sealed class FeeDefinitionScreen : ScreenBase
 
     public FeeDefinitionScreen(ScreenContext ctx) : base(ctx)
     {
-        _isAdmin = ctx.Session.IsAdmin;
+        _canChange = ctx.Session.CanChange("feedef", AppArea.Fees);
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, BackColor = Color.Transparent, WrapContents = false };
         bar.Controls.AddRange([_search, _school, _class, _section, _left]);
-        if (_isAdmin)
+        if (_canChange)
         {
             foreach (var (text, action) in new (string, Action)[] { ("Tick all shown", () => Tick(true)), ("Untick all", () => Tick(false)), ("Increase fee…", IncreaseFee) })
             {
@@ -81,14 +81,14 @@ public sealed class FeeDefinitionScreen : ScreenBase
         var hint = new KryptonLabel
         {
             Dock = DockStyle.Bottom, AutoSize = false, Height = Theme.RowHeight + 8, Padding = new Padding(0, 6, 0, 0),
-            Text = _isAdmin
+            Text = _canChange
                 ? "The periodic fee update charges Monthly fee + Exams/AF + Registration + Prospectus + Other every month. Type to change; tick students and press Increase fee… for a class-wise increase."
-                : "The periodic fee update charges Monthly fee + Exams/AF + Registration + Prospectus + Other every month. Only an Admin can change fee definitions.",
+                : "The periodic fee update charges Monthly fee + Exams/AF + Registration + Prospectus + Other every month. You can view fee definitions, but not change them.",
             StateCommon = { ShortText = { Color1 = Theme.Muted } }
         };
         _grid.AllowUserToAddRows = _grid.AllowUserToDeleteRows = false;
-        _grid.ReadOnly = !_isAdmin;
-        if (_isAdmin) _grid.AddCheck(nameof(Row.Tick), "Tick", 45);
+        _grid.ReadOnly = !_canChange;
+        if (_canChange) _grid.AddCheck(nameof(Row.Tick), "Tick", 45);
         _grid.AddText(nameof(Row.Cc), "CC", 60, readOnly: true);
         _grid.AddText(nameof(Row.Name), "Name", 190, readOnly: true, fill: true);
         _grid.AddText(nameof(Row.FatherName), "Father name", 170, readOnly: true, fill: true);
@@ -117,7 +117,7 @@ public sealed class FeeDefinitionScreen : ScreenBase
         body.Controls.Add(bar);
         Controls.Add(body);
 
-        _commands = _isAdmin ? [new("Fee", new ScreenCommand("Increase fee", Icons.Up, IncreaseFee))] : [];
+        _commands = _canChange ? [new("Fee", new ScreenCommand("Increase fee", Icons.Up, IncreaseFee))] : [];
         HandleCreated += (_, _) => _ = LoadAsync();
     }
 
@@ -141,7 +141,7 @@ public sealed class FeeDefinitionScreen : ScreenBase
         {
             var shown = Shown().ToList();
             var text = $"{shown.Count} students · {shown.Count(r => r.Definition is null)} without a fee definition";
-            if (_isAdmin)
+            if (_canChange)
             {
                 var fees = shown.Where(r => (r.TuitionFee ?? 0) > 0).Select(r => r.TuitionFee!.Value).ToList();
                 text += $" · monthly fee total Rs {fees.Sum():N0} · average Rs {(fees.Count == 0 ? 0 : fees.Average()):N0} · {shown.Count(r => r.Tick)} ticked";
@@ -271,7 +271,7 @@ public sealed class FeeDefinitionScreen : ScreenBase
     /// <summary>Adds an amount to the monthly fee of the ticked students (the class-wise fee increase).</summary>
     private void IncreaseFee()
     {
-        if (!_isAdmin || _list is null) return;
+        if (!_canChange || _list is null) return;
         _grid.EndEdit();
         var ticked = _list.AllItems.Where(r => r.Tick && r.Definition is not null).ToList();
         if (_list.AllItems.Any(r => r.Tick && r.Definition is null))
@@ -298,7 +298,7 @@ public sealed class FeeDefinitionScreen : ScreenBase
     {
         if (_db is null || _loading) return true;
         _grid.EndEdit();
-        if (!_isAdmin) return true;
+        if (!_canChange) return true;
         var today = DateTime.Today;
         var now = DateTime.Now;
         foreach (var e in _db.ChangeTracker.Entries<FeeDefinition>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToList())

@@ -36,7 +36,7 @@ public sealed class StaffAttendanceReport : ReportView
         _kind.SelectedIndexChanged += (_, _) => Apply();
         Hint = "P present, A absent, L leave, T late (counts as present), E days left early by the staff schedule, H holiday or Sunday; a blank day was not taken. Average time in is of the days a time was recorded.";
         Grid.AddText(nameof(MonthlyAttendanceReport.Row.Cc), "ID", 50);
-        Grid.AddText(nameof(MonthlyAttendanceReport.Row.Name), "Name", 170, fill: true);
+        MonthlyAttendanceReport.AddNameColumn(Grid);
         Grid.AddText(nameof(MonthlyAttendanceReport.Row.ClassName), "Post", 110);
         Grid.AddText(nameof(MonthlyAttendanceReport.Row.SectionName), "Staff", 100);
         MonthlyAttendanceReport.AddDayColumns(Grid);
@@ -127,7 +127,7 @@ public sealed class StaffAttendanceReport : ReportView
             })
             .OrderBy(r => r.SectionName).ThenBy(r => r.Name).ToList();
         _list = new FilterBindingList<MonthlyAttendanceReport.Row>(rows);
-        Grid.Bind(_list);
+        MonthlyAttendanceReport.BindRegister(Grid, _list);
         RaiseStatusChanged();
     }
 }

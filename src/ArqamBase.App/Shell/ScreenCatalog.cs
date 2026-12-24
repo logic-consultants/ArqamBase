@@ -16,8 +16,8 @@ public static class ScreenCatalog
 
         new("students", "Students", "Students", Icons.Person, 2, "frmStudents", c => new StudentsScreen(c)),
         new("family", "Family", "Students", Icons.People, 2, "frmFamilyDetails", c => new FamilyScreen(c)),
-        new("classes", "Class information", "Students", Icons.School, 6, "frmClassInformation"),
-        new("promotion", "Promotion", "Students", Icons.Up, 6, "frmClassPromote"),
+        new("classes", "Class information", "Students", Icons.School, 6, "frmClassInformation", c => new ClassInformationScreen(c)),
+        new("promotion", "Promotion", "Students", Icons.Up, 6, "frmClassPromote", c => new PromotionScreen(c)),
 
         new("ledger", "Fee ledger", "Fees", Icons.Ledger, 3, "Ledger", c => new FeeLedgerScreen(c)),
         new("periodicfee", "Periodic fee update", "Fees", Icons.Refresh, 3, "Feeupdate", c => new PeriodicFeeScreen(c)),
@@ -38,6 +38,7 @@ public static class ScreenCatalog
         new("coa", "Chart of accounts", "Accounts", Icons.Book, 8, "Enter Accounts, Account Types", c => new ChartOfAccountsScreen(c)),
         new("accledger", "Account ledger", "Accounts", Icons.Ledger, 8, "Account ledger reports", c => new AccountLedgerScreen(c)),
 
+        new("sendmessage", "Send message", "Messages", Icons.Send, 5, Create: c => new SendToScreen(c)),
         new("messages", "WhatsApp, email & SMS", "Messages", Icons.Chat, 5, "frmUnpaidWhatsApp, frmWhatsAppsend", c => new MessagesScreen(c), AdminOnly: true),
         new("messagetemplates", "Message templates", "Messages", Icons.Document, 5, Create: c => new MessageTemplatesScreen(c), AdminOnly: true),
         new("messagesettings", "Message settings", "Messages", Icons.Settings, 5, Create: c => new MessageSettingsScreen(c), AdminOnly: true),
@@ -64,13 +65,13 @@ public static class ScreenCatalog
     public static bool IsGrantable(ScreenInfo s) => !s.AdminOnly && Area(s) is not null;
 
     /// <summary>Screens where "Change" means something: they check it before saving. On the others the Change tick is not offered.</summary>
-    public static bool HasChangeRight(ScreenInfo s) => s.Key is "students" or "family" or "ledger" or "attendance" or "staffattendance"
+    public static bool HasChangeRight(ScreenInfo s) => s.Key is "students" or "family" or "promotion" or "ledger" or "periodicfee" or "feedef" or "attendance" or "staffattendance"
         or "holidays" or "staff" or "vouchers" or "coa" or "accledger" or "setuplists" or "schoolinfo";
 
     /// <summary>Why a screen has no Change tick, shown on the Permissions screen.</summary>
     public static string NoChangeReason(ScreenInfo s) => s.Key switch
     {
-        "feedef" or "periodicfee" => "Changes here: Admin only",
+        "sendmessage" => "Whoever sees it can send",
         _ when s.Create is null => "Screen not built yet",
         _ => "Nothing to change on this screen",
     };
@@ -80,8 +81,8 @@ public static class ScreenCatalog
     {
         var probe = new UserSession { UserName = "", DisplayName = "", Role = role, SqlLoginName = "" };
         var area = Area(s);
-        var view = !s.AdminOnly && (area is not { } a || probe.CanView(a));
-        return (view, view && area is { } b && HasChangeRight(s) && probe.CanEdit(b));
+        var view = !s.AdminOnly && probe.CanViewScreen(s.Key, area);
+        return (view, view && area is { } b && HasChangeRight(s) && probe.CanChange(s.Key, b));
     }
 
     /// <summary>The area a screen belongs to; none for the dashboard and Settings, which everyone has.</summary>

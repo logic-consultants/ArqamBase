@@ -64,6 +64,9 @@ public static class ScreenCatalog
     /// </summary>
     public static bool IsGrantable(ScreenInfo s) => !s.AdminOnly && Area(s) is not null;
 
+    /// <summary>Whether the user may see students' fees: whoever may open the fee ledger.</summary>
+    public static bool SeesFees(UserSession session) => For(session).Any(s => s.Key == "ledger");
+
     /// <summary>Screens where "Change" means something: they check it before saving. On the others the Change tick is not offered.</summary>
     public static bool HasChangeRight(ScreenInfo s) => s.Key is "students" or "family" or "promotion" or "ledger" or "periodicfee" or "feedef" or "attendance" or "staffattendance"
         or "holidays" or "staff" or "vouchers" or "coa" or "accledger" or "setuplists" or "schoolinfo";

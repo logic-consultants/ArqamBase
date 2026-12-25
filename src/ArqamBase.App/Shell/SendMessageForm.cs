@@ -78,6 +78,7 @@ public sealed class SendMessageForm : KryptonForm
         if (channels.Count == 0) { _status.Text = "Tick WhatsApp, email or SMS."; return; }
         if (MessageOut.Problem(_ctx.Config, MessageSettings.Load(), channels) is { } problem) { _status.Text = problem; return; }
         if (_body.Text.Trim().Length == 0) { _status.Text = "Write the message."; return; }
+        if (MessageText.Unfilled($"{(channels.Contains(MessageChannel.Email) ? _subject.Text : "")} {_body.Text}") is { } field) { _status.Text = $"{field} was not filled in. Change it or take it out."; return; }
         _send.Enabled = false;
         _status.Text = "Sending…";
         try

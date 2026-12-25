@@ -288,10 +288,11 @@ public sealed class FamilyScreen : ScreenBase
     {
         if (_current is not { Id: not 0 } f) { NotYet("Select a saved family first."); return; }
         var id = f.Id;
+        var fees = Shell.ScreenCatalog.SeesFees(Ctx.Session);
         _ = Shell.SendMessageForm.ShowAsync(this, Ctx, () =>
         {
             using var db = Ctx.Config.CreateContext(Ctx.Session);
-            return MessageData.ForFamily(db, id);
+            return MessageData.ForFamily(db, id, fees);
         }, MessageChannel.WhatsApp);
     }
 

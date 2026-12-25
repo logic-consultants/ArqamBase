@@ -34,7 +34,7 @@ public sealed record MessageType(MessageKind Kind, string Title, string Fields, 
             "Fee receipt {ReceiptNo}: {Student} ({CC})",
             "Dear Mr. *{Father}*\nWe have received Rs *{Amount}* for *{Student}* ({CC}) for {Periods} on {Date}, receipt no. {ReceiptNo}. The receipt is attached.\n\nThank you,\nSchool Administration",
             InBulk: false),
-        new(MessageKind.Message, "Own message (Students, Family, Send message)", "{Father} {Student} {CC} {Class}",
+        new(MessageKind.Message, "Own message (Students, Family, Send message)", "{Father} {Student Name} {CC} {Family ID} {Class} {Section} {Fee} {Pending Fee} {Pending Months} {Pending Periods} {Date}",
             "Message from the school",
             "Dear Mr. *{Father}*\n\n\nRegards,\nSchool Administration",
             InBulk: false),
@@ -48,11 +48,15 @@ public sealed record MessageType(MessageKind Kind, string Title, string Fields, 
 /// <summary>Filling a message's fields, and the number and address it goes to.</summary>
 public static partial class MessageText
 {
-    [GeneratedRegex(@"\{(\w+)\}")]
+    [GeneratedRegex(@"\{(\w[\w ]*)\}")]
     private static partial Regex Field();
 
+    /// <summary>Spaces and capitals in a field do not matter: {Student Name}, {StudentName} and {student name} are the same.</summary>
     public static string Fill(string text, IReadOnlyDictionary<string, string> values) =>
-        Field().Replace(text, m => values.TryGetValue(m.Groups[1].Value, out var value) ? value : m.Value);
+        Field().Replace(text, m => values.FirstOrDefault(v => v.Key.Equals(m.Groups[1].Value.Replace(" ", ""), StringComparison.OrdinalIgnoreCase)).Value ?? m.Value);
+
+    /// <summary>The first field still in a filled-in text, e.g. a misspelt one; null when there is none.</summary>
+    public static string? Unfilled(string text) => Field().Match(text) is { Success: true } m ? m.Value : null;
 
     /// <summary>An email has no WhatsApp bold marks.</summary>
     public static string ForEmail(string text) => text.Replace("*", "");
@@ -269,11 +273,51 @@ public static class MessageData
     }
 
     /// <summary>
+    /// The fields of a message of your own, for every student or only <paramref name="cc"/> (the field names without spaces).
+    /// {Class} is the class alone here. Without <paramref name="fees"/> the fee fields are left out, for users who may not see fees.
+    /// </summary>
+    public static Dictionary<int, Dictionary<string, string>> OwnFields(ArqamDbContext db, bool fees, int? cc = null)
+    {
+        var classes = db.Classes.AsNoTracking().ToDictionary(c => c.Id, c => Clean(c.Name));
+        var sections = db.Sections.AsNoTracking().ToDictionary(s => s.Id, s => Clean(s.Name));
+        var monthly = fees ? db.MonthlyFees() : [];
+        var balances = fees ? db.UnpaidBalances() : [];
+        var periods = fees ? UnpaidPeriods(db, cc) : [];
+        return db.Students.AsNoTracking().Where(s => cc == null || s.Id == cc)
+            .Select(s => new { s.Id, s.Name, s.FamilyId, s.ClassId, s.SectionId, Father = s.Family!.FatherName }).ToList()
+            .ToDictionary(s => s.Id, s =>
+            {
+                var values = new Dictionary<string, string>
+                {
+                    ["Father"] = Clean(s.Father), ["StudentName"] = Clean(s.Name), ["Student"] = Clean(s.Name), ["CC"] = $"{s.Id}", ["FamilyID"] = $"{s.FamilyId}",
+                    ["Class"] = s.ClassId is int c ? classes.GetValueOrDefault(c, "") : "", ["Section"] = s.SectionId is int x ? sections.GetValueOrDefault(x, "") : "",
+                    ["Date"] = DateTime.Today.ToString("dd/MM/yyyy"),
+                };
+                if (fees) AddFees(values, monthly.GetValueOrDefault(s.Id), balances.GetValueOrDefault(s.Id), periods.GetValueOrDefault(s.Id) ?? []);
+                return values;
+            });
+    }
+
+    /// <summary>The periods each student owes, oldest first, e.g. OCT/26.</summary>
+    private static Dictionary<int, List<string>> UnpaidPeriods(ArqamDbContext db, int? cc) =>
+        db.FeeChallans.AsNoTracking().Where(c => !c.Paid && c.StudentId != null && (cc == null || c.StudentId == cc))
+            .OrderBy(c => c.IssueDate).ThenBy(c => c.Id).Select(c => new { StudentId = c.StudentId!.Value, c.Period }).ToList()
+            .GroupBy(c => c.StudentId).ToDictionary(g => g.Key, g => g.Select(c => Clean(c.Period)).Where(p => p.Length > 0).DistinctBy(FeeChallanData.PeriodKey).ToList());
+
+    private static void AddFees(Dictionary<string, string> values, int fee, int pending, List<string> periods)
+    {
+        values["Fee"] = fee.ToString("N0");
+        values["PendingFee"] = pending.ToString("N0");
+        values["PendingMonths"] = $"{periods.Count} {(periods.Count == 1 ? "month" : "months")}";
+        values["PendingPeriods"] = string.Join(", ", periods);
+    }
+
+    /// <summary>
     /// A message to one student's parents: to the student's WhatsApp number, else the father's mobile, and the student's email.
     /// The fields {Father} {Student} {CC} {Class} are filled in, with <paramref name="more"/> for the rest.
     /// </summary>
     public static MessageRow ForStudent(ArqamDbContext db, MessageKind kind, int cc, string refKey, IReadOnlyDictionary<string, string>? more = null,
-        string? fileName = null, Func<IDocument>? document = null)
+        string? fileName = null, Func<IDocument>? document = null, bool fees = true)
     {
         var s = db.Students.AsNoTracking().Where(x => x.Id == cc)
             .Select(x => new { x.Name, x.WhatsApp, x.Email, x.ClassId, x.SectionId, Father = x.Family!.FatherName, Mobile = x.Family!.Mobile }).First();
@@ -281,22 +325,32 @@ public static class MessageData
         {
             ["Father"] = Clean(s.Father), ["Student"] = Clean(s.Name), ["CC"] = $"{cc}", ["Class"] = ClassText(db, s.ClassId, s.SectionId),
         };
+        if (kind == MessageKind.Message)
+            foreach (var (key, value) in OwnFields(db, fees, cc)[cc]) values[key] = value;
         foreach (var (key, value) in more ?? new Dictionary<string, string>()) values[key] = value;
         return Row(kind, MessageText.Wording(db)[kind], values, cc, values["Student"], values["Class"], "", refKey, Pick(s.WhatsApp, s.Mobile), s.Email, fileName, document);
     }
 
-    /// <summary>A message to a family: to the father's mobile, else a child's WhatsApp number, and a child's email. {Student} lists the children on roll.</summary>
-    public static MessageRow ForFamily(ArqamDbContext db, int familyId)
+    /// <summary>A message to a family: to the father's mobile, else a child's WhatsApp number, and a child's email. The student fields list the children on roll, and the fee fields add them up.</summary>
+    public static MessageRow ForFamily(ArqamDbContext db, int familyId, bool fees = true)
     {
         var f = db.Families.AsNoTracking().Where(x => x.Id == familyId).Select(x => new { x.FatherName, x.Mobile }).First();
         var children = db.Students.AsNoTracking().Where(s => s.FamilyId == familyId).OrderByDescending(s => s.OnRoll).ThenBy(s => s.Id)
             .Select(s => new { s.Id, s.Name, s.OnRoll, s.WhatsApp, s.Email }).ToList();
         var onRoll = children.Where(c => c.OnRoll).ToList();
+        var own = OwnFields(db, fees: false);
+        string List(string field) => string.Join(", ", onRoll.Select(c => own[c.Id][field]).Where(v => v.Length > 0));
         var values = new Dictionary<string, string>
         {
-            ["Father"] = Clean(f.FatherName), ["Student"] = string.Join(", ", onRoll.Select(c => Clean(c.Name))),
-            ["CC"] = string.Join(", ", onRoll.Select(c => c.Id)), ["Class"] = "",
+            ["Father"] = Clean(f.FatherName), ["StudentName"] = List("StudentName"), ["Student"] = List("Student"), ["CC"] = List("CC"), ["FamilyID"] = $"{familyId}",
+            ["Class"] = List("Class"), ["Section"] = List("Section"), ["Date"] = DateTime.Today.ToString("dd/MM/yyyy"),
         };
+        if (fees)
+        {
+            var (monthly, balances) = (db.MonthlyFees(), db.UnpaidBalances());
+            AddFees(values, onRoll.Sum(c => monthly.GetValueOrDefault(c.Id)), onRoll.Sum(c => balances.GetValueOrDefault(c.Id)),
+                onRoll.SelectMany(c => UnpaidPeriods(db, c.Id).GetValueOrDefault(c.Id) ?? []).DistinctBy(FeeChallanData.PeriodKey).ToList());
+        }
         var number = Pick(f.Mobile, children.Select(c => c.WhatsApp).FirstOrDefault(w => !string.IsNullOrWhiteSpace(w)));
         var email = children.Select(c => c.Email).FirstOrDefault(e => !string.IsNullOrWhiteSpace(e));
         return Row(MessageKind.Message, MessageText.Wording(db)[MessageKind.Message], values, familyId, values["Father"], $"Family {familyId}", "", $"Family {familyId}", number, email);

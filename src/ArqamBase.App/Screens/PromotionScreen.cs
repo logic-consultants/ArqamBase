@@ -38,7 +38,7 @@ public sealed class PromotionScreen : ScreenBase
     {
         _canPromote = ctx.Session.CanChange("promotion", AppArea.Students);
         _canChangeFee = _canPromote && ctx.Session.CanChange("feedef", AppArea.Fees);
-        _seesFees = ScreenCatalog.For(ctx.Session).Any(s => s.Key == "ledger");
+        _seesFees = ScreenCatalog.SeesFees(ctx.Session);
 
         _filling = true;
         _date.Value = DateTime.Today;

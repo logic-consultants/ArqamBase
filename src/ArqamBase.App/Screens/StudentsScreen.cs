@@ -136,10 +136,11 @@ public sealed class StudentsScreen : ScreenBase
     {
         if (_current is not { Id: not 0 } s) { NotYet("Select a saved student first."); return; }
         var cc = s.Id;
+        var fees = Shell.ScreenCatalog.SeesFees(Ctx.Session);
         _ = Shell.SendMessageForm.ShowAsync(this, Ctx, () =>
         {
             using var db = Ctx.Config.CreateContext(Ctx.Session);
-            return MessageData.ForStudent(db, MessageKind.Message, cc, "Students");
+            return MessageData.ForStudent(db, MessageKind.Message, cc, "Students", fees: fees);
         }, MessageChannel.WhatsApp);
     }
 

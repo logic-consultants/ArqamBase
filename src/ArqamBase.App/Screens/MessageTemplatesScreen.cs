@@ -29,7 +29,7 @@ public sealed class MessageTemplatesScreen : ScreenBase
     };
     private readonly BindingSource _bs = new() { DataSource = typeof(Row) };
     private readonly KryptonPanel _details = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(12, 0, 8, 0) };
-    private readonly KryptonLabel _fields = new() { AutoSize = true, StateCommon = { ShortText = { Color1 = Theme.Muted } } };
+    private readonly FieldPicker _fields;
     private readonly List<Row> _rows = [];
     private Row? _current;
     private bool _loading;
@@ -46,9 +46,11 @@ public sealed class MessageTemplatesScreen : ScreenBase
         body.Height = 300;
         body.ScrollBars = ScrollBars.Vertical;
         body.AcceptsReturn = true;
+        _fields = new FieldPicker(body.TextBox);
+        fields.Add("Fields, filled in for each person: choose one to add it where the cursor is in the message", _fields);
         fields.Add("Message (put * around words for bold on WhatsApp)", body);
         var card = new Card("Wording");
-        card.AddTop(fields, _fields);
+        card.AddTop(fields);
         var content = new StackPanel();
         content.AddTop(card);
         _details.Controls.Add(content);
@@ -111,10 +113,10 @@ public sealed class MessageTemplatesScreen : ScreenBase
     private void ShowCurrent()
     {
         if (_current is not null) CommitPendingEdits();
-        _current = _grid.CurrentRow?.DataBoundItem as Row;
+        _current = (_grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0] : _grid.CurrentRow)?.DataBoundItem as Row;
         _bs.DataSource = _current ?? (object)typeof(Row);
         _details.Visible = _current is not null;
-        _fields.Text = _current is null ? "" : $"These fields fill in by themselves: {_current.Type.Fields}";
+        _fields.Show(_current?.Type.Fields ?? "");
         RaiseStatusChanged();
     }
 

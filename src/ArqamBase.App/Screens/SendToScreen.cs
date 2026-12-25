@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text.RegularExpressions;
 using ArqamBase.App.Controls;
 using ArqamBase.App.Core;
 using Krypton.Toolkit;
@@ -11,10 +10,10 @@ namespace ArqamBase.App.Screens;
 /// A message of your own to any student's parents or any employee, by WhatsApp, SMS or email. Tick one or more people, write the
 /// message, and press Send. Every message is logged (Reports centre › Message log). Who may use it is set on the Permissions screen.
 /// </summary>
-public sealed partial class SendToScreen : ScreenBase
+public sealed class SendToScreen : ScreenBase
 {
     private const int PhoneGapMs = 1500;
-    private const string StudentFields = "{Father} {Student} {CC} {Class}", StaffFields = "{Name} {Post}";
+    private const string StaffFields = "{Name} {ID} {Post} {Date}";
     private const string StaffText = "Dear *{Name}*\n\n\nRegards,\nSchool Administration";
 
     /// <summary>A student or an employee to send to.</summary>
@@ -33,6 +32,8 @@ public sealed partial class SendToScreen : ScreenBase
         public string Status => Active ? "" : "Left";
         public string NumberText => Number is null ? "" : $"+{Number}";
         public string Result { get; set; } = "";
+        /// <summary>What the message fields say for this person.</summary>
+        internal Dictionary<string, string> Fields { get; init; } = [];
     }
 
     private readonly ComboBox _who = Bar.Combo(120), _group = Bar.Combo(190);
@@ -44,7 +45,8 @@ public sealed partial class SendToScreen : ScreenBase
     private readonly KryptonTextBox _subject = new() { Dock = DockStyle.Top, Text = "Message from the school" };
     private readonly KryptonTextBox _body = new() { Dock = DockStyle.Top, Height = 170, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical };
     private readonly KryptonTextBox _preview = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
-    private readonly KryptonLabel _fields = Caption($"Message. Filled in for each person: {StudentFields}");
+    private readonly FieldPicker _fields;
+    private readonly bool _fees;
     private readonly KryptonLabel _banner = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 6), StateCommon = { ShortText = { Color1 = Theme.Warning } } };
     private readonly KryptonButton _send = new() { Dock = DockStyle.Right, Enabled = false }, _stopButton = new() { Dock = DockStyle.Right, Text = "Stop", Enabled = false };
     private readonly KryptonLabel _progress = new() { Dock = DockStyle.Fill, AutoSize = false, Text = "" };
@@ -60,6 +62,8 @@ public sealed partial class SendToScreen : ScreenBase
     public SendToScreen(ScreenContext ctx, IMessageSender? sender = null) : base(ctx)
     {
         _sender = sender;
+        _fees = Shell.ScreenCatalog.SeesFees(ctx.Session);
+        _fields = new FieldPicker(_body.TextBox) { Dock = DockStyle.Right };
         _filling = true;
         _who.Items.AddRange(["Students", "Staff"]);
         _who.SelectedIndex = 0;
@@ -90,8 +94,10 @@ public sealed partial class SendToScreen : ScreenBase
         foot.Controls.Add(_stopButton);
         foot.Controls.Add(new Panel { Dock = DockStyle.Right, Width = Bar.Gap, BackColor = Color.Transparent });
         foot.Controls.Add(_send);
+        var words = new Panel { Dock = DockStyle.Top, Height = Theme.RowHeight + 6, Padding = new Padding(0, 4, 0, 2), BackColor = Color.Transparent };
+        words.Controls.AddRange([new KryptonLabel { Text = "Message", Dock = DockStyle.Left, AutoSize = true, LabelStyle = LabelStyle.BoldControl }, _fields]);
         // Docked from the top, so added last to first.
-        write.Controls.AddRange([_preview, Caption("What the selected person gets"), _body, _fields, _subject, Caption("Email subject"), by, Caption("Send by"), foot]);
+        write.Controls.AddRange([_preview, Caption("What the selected person gets"), _body, words, _subject, Caption("Email subject"), by, Caption("Send by"), foot]);
 
         var people = new KryptonPanel { Dock = DockStyle.Fill };
         people.Controls.Add(_grid);
@@ -119,9 +125,6 @@ public sealed partial class SendToScreen : ScreenBase
         _commands = [new("Send", new ScreenCommand("Send ticked", Icons.Send, () => _ = SendAsync()), new ScreenCommand("Stop sending", Icons.Cross, () => _stop?.Cancel()))];
         HandleCreated += (_, _) => _ = LoadAsync();
     }
-
-    [GeneratedRegex(@"\{\w+\}")]
-    private static partial Regex Field();
 
     private static KryptonLabel Caption(string text) => new() { Text = text, Dock = DockStyle.Top, AutoSize = true, LabelStyle = LabelStyle.BoldControl, Padding = new Padding(0, 6, 0, 0) };
 
@@ -156,7 +159,7 @@ public sealed partial class SendToScreen : ScreenBase
             var (people, groups, text) = await Task.Run(() =>
             {
                 using var db = Ctx.Config.CreateContext(Ctx.Session);
-                return staff ? ReadStaff(db) : ReadStudents(db);
+                return staff ? ReadStaff(db) : ReadStudents(db, _fees);
             });
             if (IsDisposed || load != _load) return;
             _filling = true;
@@ -168,7 +171,7 @@ public sealed partial class SendToScreen : ScreenBase
             var standard = text.ReplaceLineEndings("\r\n");
             if (_body.Text.Trim().Length == 0 || _body.Text == _standard) _body.Text = standard;
             _standard = standard;
-            _fields.Text = $"Message. Filled in for each person: {(staff ? StaffFields : StudentFields)}";
+            _fields.Show(FieldNames(staff));
             _list = new FilterBindingList<Person>(people);
             _grid.Bind(_list);
             ApplySearch();
@@ -182,8 +185,9 @@ public sealed partial class SendToScreen : ScreenBase
 
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-    private static (List<Person>, List<string>, string) ReadStudents(ArqamBase.Data.ArqamDbContext db)
+    private static (List<Person>, List<string>, string) ReadStudents(ArqamBase.Data.ArqamDbContext db, bool fees)
     {
+        var fields = MessageData.OwnFields(db, fees);
         var classes = db.Classes.AsNoTracking().OrderBy(c => c.SortName).ThenBy(c => c.Name).ToList();
         var className = classes.ToDictionary(c => c.Id, c => c.Name?.Trim() ?? "");
         var sections = db.Sections.AsNoTracking().ToDictionary(s => s.Id, s => s.Name?.Trim() ?? "");
@@ -193,7 +197,7 @@ public sealed partial class SendToScreen : ScreenBase
             {
                 Id = s.Id, Name = s.Name?.Trim() ?? "", Father = s.Father?.Trim() ?? "", Active = s.OnRoll,
                 Detail = $"{(s.ClassId is int c ? className.GetValueOrDefault(c, "") : "")} · {(s.SectionId is int x ? sections.GetValueOrDefault(x, "") : "")}".Trim(' ', '·'),
-                Number = MessageText.WhatsAppNumber(Clean(s.WhatsApp) ?? s.Mobile), Email = Clean(s.Email),
+                Number = MessageText.WhatsAppNumber(Clean(s.WhatsApp) ?? s.Mobile), Email = Clean(s.Email), Fields = fields.GetValueOrDefault(s.Id) ?? [],
             }).OrderBy(p => p.Name).ToList();
         return (people, classes.Select(c => c.Name?.Trim() ?? "").Distinct().ToList(), MessageText.Wording(db)[MessageKind.Message].Body);
     }
@@ -201,10 +205,11 @@ public sealed partial class SendToScreen : ScreenBase
     private static (List<Person>, List<string>, string) ReadStaff(ArqamBase.Data.ArqamDbContext db)
     {
         var posts = db.StaffTypes.AsNoTracking().ToDictionary(t => t.Id, t => t.Name?.Trim() ?? "");
-        var people = db.Staff.AsNoTracking().ToList().Select(s => new Person
+        var people = db.Staff.AsNoTracking().ToList().Select(s => (Staff: s, Post: (s.TypeId is int t ? Clean(posts.GetValueOrDefault(t)) : null) ?? s.Designation?.Trim() ?? "")).Select(x => new Person
         {
-            Id = s.Id, Name = s.Name?.Trim() ?? "", Active = s.LeftOn is null, Detail = (s.TypeId is int t ? Clean(posts.GetValueOrDefault(t)) : null) ?? s.Designation?.Trim() ?? "",
-            Number = MessageText.WhatsAppNumber(s.CellNo), Email = Clean(s.Email),
+            Id = x.Staff.Id, Name = x.Staff.Name?.Trim() ?? "", Active = x.Staff.LeftOn is null, Detail = x.Post,
+            Number = MessageText.WhatsAppNumber(x.Staff.CellNo), Email = Clean(x.Staff.Email),
+            Fields = new() { ["Name"] = x.Staff.Name?.Trim() ?? "", ["ID"] = $"{x.Staff.Id}", ["Post"] = x.Post, ["Date"] = DateTime.Today.ToString("dd/MM/yyyy") },
         }).OrderBy(p => p.Name).ToList();
         return (people, people.Where(p => p.Detail.Length > 0).Select(p => p.Detail).Distinct().Order().ToList(), StaffText);
     }
@@ -247,17 +252,16 @@ public sealed partial class SendToScreen : ScreenBase
         RaiseStatusChanged();
     }
 
-    private Dictionary<string, string> Values(Person p, bool staff) => staff
-        ? new() { ["Name"] = p.Name, ["Post"] = p.Detail }
-        : new() { ["Father"] = p.Father, ["Student"] = p.Name, ["CC"] = $"{p.Id}", ["Class"] = p.Detail.Replace(" · ", " ") };
+    /// <summary>The fields that can be used: not the fee fields for a user who may not see fees.</summary>
+    private string FieldNames(bool staff) => staff ? StaffFields
+        : _fees ? MessageType.Of(MessageKind.Message).Fields : System.Text.RegularExpressions.Regex.Replace(MessageType.Of(MessageKind.Message).Fields, @"\{(Fee|Pending \w+)\} ", "");
 
     private MessageRow Row(Person p, bool staff)
     {
-        var values = Values(p, staff);
         return new MessageRow
         {
             Kind = MessageKind.Message, Id = p.Id, Name = p.Name, Detail = p.Detail, RefKey = staff ? "Staff" : "Students", Number = p.Number, Email = p.Email,
-            Subject = MessageText.Fill(_subject.Text.Trim(), values), Body = MessageText.Fill(_body.Text.ReplaceLineEndings("\n").Trim(), values),
+            Subject = MessageText.Fill(_subject.Text.Trim(), p.Fields), Body = MessageText.Fill(_body.Text.ReplaceLineEndings("\n").Trim(), p.Fields),
         };
     }
 
@@ -281,9 +285,9 @@ public sealed partial class SendToScreen : ScreenBase
         if (_sender is null && MessageOut.Problem(Ctx.Config, settings, channels) is { } problem) { Inform(problem); return; }
         // Written out now, so that typing while it sends changes nothing.
         var rows = ticked.ToDictionary(p => p, p => Row(p, staff));
-        if (rows.Values.Select(r => Field().Match($"{(channels.Contains(MessageChannel.Email) ? r.Subject : "")} {r.Body}")).FirstOrDefault(m => m.Success) is { } unknown)
+        if (rows.Values.Select(r => MessageText.Unfilled($"{(channels.Contains(MessageChannel.Email) ? r.Subject : "")} {r.Body}")).FirstOrDefault(f => f is not null) is { } unknown)
         {
-            Inform($"{unknown.Value} cannot be filled in here. Use {(staff ? StaffFields : StudentFields)}.");
+            Inform($"{unknown} cannot be filled in here. You can use: {FieldNames(staff)}.");
             return;
         }
         var work = ticked.SelectMany(p => channels.Where(c => Reaches(p, c)).Select(c => (Person: p, Channel: c))).ToList();

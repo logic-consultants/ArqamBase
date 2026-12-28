@@ -17,6 +17,9 @@ public sealed class UserSession : IDisposable
 
     public bool IsAdmin => Role == AppRole.Admin;
 
+    /// <summary>Whether the dashboard shows this user amounts of money (fees received and owed, expenses): only an Admin and the Accountant.</summary>
+    public bool SeesMoney => Role is AppRole.Admin or AppRole.Accountant;
+
     /// <summary>The departments (coordinator) or classes and sections (teacher in charge) this user looks after.</summary>
     public IReadOnlyList<UserScope> Scopes { get; init; } = [];
 

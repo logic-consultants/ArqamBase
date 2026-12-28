@@ -177,12 +177,16 @@ public sealed class RatioColumns : Panel
     }
 }
 
-/// <summary>One bar per day of a month (fee received), with the day numbers under it. Sundays' numbers are bold; hovering shows the amount.</summary>
+/// <summary>
+/// Two bars per day of a month, fee received and expenses, with the day numbers under them and a key above. Sundays' numbers are
+/// bold; hovering shows the amounts.
+/// </summary>
 public sealed class DayBarChart : Control
 {
     private readonly ToolTip _tip = new();
     private DateTime _month = DateTime.Today;
-    private long[] _values = [];
+    private long[] _received = [];
+    private decimal[] _expenses = [];
     private int _hoverDay = -1;
 
     public DayBarChart()
@@ -190,30 +194,37 @@ public sealed class DayBarChart : Control
         DoubleBuffered = true;
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
-        Height = 170;
+        Height = 200;
         AccessibleRole = AccessibleRole.Chart;
     }
 
-    /// <summary>Amounts for day 1 to the last day of <paramref name="month"/>.</summary>
-    public void SetData(DateTime month, long[] values)
+    private static Color ReceivedColor => Theme.Accent;
+    private static Color ExpenseColor => Theme.IsDark ? Color.FromArgb(0xF3, 0xA2, 0x5A) : Color.FromArgb(0xE0, 0x7B, 0x1A);
+
+    /// <summary>Amounts for day 1 to the last day of <paramref name="month"/>, both lists the same length.</summary>
+    public void SetData(DateTime month, long[] received, decimal[] expenses)
     {
         _month = new DateTime(month.Year, month.Month, 1);
-        _values = values;
-        var best = values.Select((v, i) => (v, d: i + 1)).Where(x => x.v > 0).OrderByDescending(x => x.v).Take(2).ToList();
-        AccessibleName = $"Fee received each day of {_month:MMMM yyyy}" + (best.Count > 0 ? $"; most on the {string.Join(" and ", best.Select(b => Ordinal(b.d)))}." : "; none.");
+        (_received, _expenses) = (received, expenses);
+        _hoverDay = -1;
+        var best = received.Select((v, i) => (v, d: i + 1)).Where(x => x.v > 0).OrderByDescending(x => x.v).Take(2).ToList();
+        AccessibleName = $"Fee received and expenses each day of {_month:MMMM yyyy}: received Rs {received.Sum():N0}, expenses Rs {expenses.Sum():N0}"
+            + (best.Count > 0 ? $"; most received on the {string.Join(" and ", best.Select(b => Ordinal(b.d)))}." : ".");
         Invalidate();
     }
 
     private static string Ordinal(int d) => d + (d is 11 or 12 or 13 ? "th" : (d % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
 
-    private Font DayFont => Theme.Scaled(0.75f);
-    private Font DayBold => Theme.Scaled(0.75f, FontStyle.Bold);
+    private static Font DayFont => Theme.Scaled(0.75f);
+    private static Font DayBold => Theme.Scaled(0.75f, FontStyle.Bold);
+    private static Font KeyFont => Theme.Scaled(0.85f);
 
     private (Rectangle plot, double step) PlotArea()
     {
+        var top = KeyFont.Height + 14; // room for the key
         var bottom = Height - DayFont.Height - 6;
-        var plot = new Rectangle(0, 6, Width, Math.Max(10, bottom - 6));
-        return (plot, _values.Length == 0 ? 0 : plot.Width / (double)_values.Length);
+        var plot = new Rectangle(0, top, Width, Math.Max(10, bottom - top));
+        return (plot, _received.Length == 0 ? 0 : plot.Width / (double)_received.Length);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -221,11 +232,12 @@ public sealed class DayBarChart : Control
         base.OnMouseMove(e);
         var (_, step) = PlotArea();
         var day = step <= 0 ? -1 : (int)(e.X / step) + 1;
-        if (day < 1 || day > _values.Length) day = -1;
+        if (day < 1 || day > _received.Length) day = -1;
         if (day == _hoverDay) return;
         _hoverDay = day;
         Invalidate();
-        if (day > 0) _tip.Show($"{_month.AddDays(day - 1):ddd d MMM}: Rs {_values[day - 1]:N0}", this, e.X + 12, e.Y + 12, 4000);
+        if (day > 0)
+            _tip.Show($"{_month.AddDays(day - 1):ddd d MMM}\nReceived Rs {_received[day - 1]:N0}\nExpenses Rs {_expenses[day - 1]:N0}", this, e.X + 12, e.Y + 12, 4000);
         else _tip.Hide(this);
     }
 
@@ -241,22 +253,38 @@ public sealed class DayBarChart : Control
     {
         var g = e.Graphics;
         var (plot, step) = PlotArea();
+        DrawKey(g);
         using (var axis = new Pen(Theme.CardBorder)) g.DrawLine(axis, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
-        if (_values.Length == 0) return;
-        var max = Math.Max(1, _values.Max());
-        var gap = Math.Max(1, (int)(step * 0.18));
-        using var bar = new SolidBrush(Theme.Accent);
-        using var hot = new SolidBrush(Theme.Mix(Theme.Accent, Theme.Text, 0.35));
-        for (var i = 0; i < _values.Length; i++)
+        if (_received.Length == 0) return;
+        var max = Math.Max(1m, Math.Max(_received.Max(), _expenses.Max()));
+        var gap = Math.Max(2, (int)(step * 0.2));
+        var width = Math.Max(1, ((int)step - gap - 1) / 2);
+        void Bar(decimal value, int x, Color color, bool hot)
+        {
+            if (value <= 0) return; // a day with more given back than spent has no bar; the amount shows on hover
+            var h = Math.Max(1, (int)Math.Round(value / max * plot.Height));
+            using var brush = new SolidBrush(hot ? Theme.Mix(color, Theme.Text, 0.35) : color);
+            g.FillRectangle(brush, x, plot.Bottom - h, width, h);
+        }
+        for (var i = 0; i < _received.Length; i++)
         {
             var x = (int)(i * step) + gap / 2;
-            var w = Math.Max(1, (int)step - gap);
-            var h = (int)Math.Round(_values[i] / (double)max * plot.Height);
-            if (h > 0) g.FillRectangle(i + 1 == _hoverDay ? hot : bar, x, plot.Bottom - h, w, h);
-            var day = _month.AddDays(i);
-            var sunday = day.DayOfWeek == DayOfWeek.Sunday;
+            Bar(_received[i], x, ReceivedColor, i + 1 == _hoverDay);
+            Bar(_expenses[i], x + width + 1, ExpenseColor, i + 1 == _hoverDay);
+            var sunday = _month.AddDays(i).DayOfWeek == DayOfWeek.Sunday;
             TextRenderer.DrawText(g, (i + 1).ToString(), sunday ? DayBold : DayFont, new Rectangle((int)(i * step), plot.Bottom + 3, (int)Math.Ceiling(step), DayFont.Height + 2),
                 sunday ? Theme.Text : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
+    }
+
+    private static void DrawKey(Graphics g)
+    {
+        var x = 0;
+        foreach (var (text, color) in new[] { ("Fee received", ReceivedColor), ("Expenses", ExpenseColor) })
+        {
+            using (var brush = new SolidBrush(color)) g.FillRectangle(brush, x, 2 + (KeyFont.Height - 10) / 2, 10, 10);
+            TextRenderer.DrawText(g, text, KeyFont, new Point(x + 14, 2), Theme.Text, TextFormatFlags.NoPrefix);
+            x += 14 + TextRenderer.MeasureText(text, KeyFont).Width + 12;
         }
     }
 

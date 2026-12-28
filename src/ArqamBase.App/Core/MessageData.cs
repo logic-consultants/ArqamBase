@@ -174,7 +174,7 @@ public static class MessageData
         }).ToList();
     }
 
-    private static string StatusName(string status) => status switch { "A" => "Absent", "L" => "Leave", "T" => "Late", _ => "Present" };
+    private static string StatusName(string status) => status switch { "A" => "Absent", "L" => "Leave", "T" => "Late", StaffTimes.PaidLeave => "Paid leave", _ => "Present" };
 
     private static string? Pick(string? first, string? second) => string.IsNullOrWhiteSpace(first) ? second : first;
 
@@ -196,6 +196,7 @@ public static class MessageData
             var parts = new List<string>();
             if (status == "A") parts.Add("were absent");
             else if (status == "L") parts.Add("were on leave");
+            else if (status == StaffTimes.PaidLeave) parts.Add("were on paid leave");
             else if (status == "T") parts.Add(timeIn.Length > 0 ? $"came late at {timeIn}" : "came late");
             if (early > 0) parts.Add($"left early at {timeOut}");
             if (parts.Count == 0 && !everyone) return null;

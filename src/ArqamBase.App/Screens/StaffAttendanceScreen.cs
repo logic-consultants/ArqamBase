@@ -9,8 +9,9 @@ namespace ArqamBase.App.Screens;
 
 /// <summary>
 /// Marks the staff's attendance for a date, with the time they came and left. Everyone starts present at the current schedule's
-/// times, so only those who differ need changing; a time past the late policy marks the person late. Directors are always
-/// present at the schedule's times. Only an Admin marks staff attendance.
+/// times, so only those who differ need changing; a time past the late policy marks the person late. Only the staff working now are
+/// listed. Directors and the Principal are not: they are saved as present at the schedule's times with everyone else. A paid leave
+/// needs its reason in Remarks and is not deducted in the salary sheet.
 /// </summary>
 public sealed class StaffAttendanceScreen : ScreenBase
 {
@@ -25,8 +26,6 @@ public sealed class StaffAttendanceScreen : ScreenBase
         public string Kind { get; init; } = "";
         public string Campus { get; init; } = "";
         public string? Mobile { get; init; }
-        /// <summary>Always present at the schedule's times, with nothing to mark.</summary>
-        public bool IsDirector { get; init; }
         public StaffSchedule? Schedule { get; init; }
         public int AbsentThisMonth { get; init; }
 
@@ -35,6 +34,8 @@ public sealed class StaffAttendanceScreen : ScreenBase
         public string? TimeIn { get => _timeIn; set => Set(ref _timeIn, value, nameof(TimeIn)); }
         public string? TimeOut { get => _timeOut; set => Set(ref _timeOut, value, nameof(TimeOut)); }
         public string? Remarks { get => _remarks; set => Set(ref _remarks, value, nameof(Remarks)); }
+        /// <summary>A paid leave without the reason that must be written in Remarks.</summary>
+        public bool NeedsReason => Status == PaidLeave && string.IsNullOrWhiteSpace(Remarks);
 
         private bool Came => Status is "P" or "T";
         public int LateMinutes => Came && StaffTimes.TryParse(TimeIn, out var t) ? StaffTimes.LateBy(Schedule, t) : 0;
@@ -52,7 +53,8 @@ public sealed class StaffAttendanceScreen : ScreenBase
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    private static readonly (string Code, string Name)[] Statuses = [("P", "Present"), ("A", "Absent"), ("L", "Leave"), ("T", "Late")];
+    private const string PaidLeave = StaffTimes.PaidLeave;
+    private static readonly (string Code, string Name)[] Statuses = [("P", "Present"), ("A", "Absent"), ("L", "Leave"), (PaidLeave, "Paid leave"), ("T", "Late")];
     private const string AllCampuses = "All campuses", NoCampus = "No campus", AllKinds = "All staff", AllPosts = "All posts";
 
     private readonly KryptonDateTimePicker _date = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "ddd dd/MM/yyyy" };
@@ -63,12 +65,13 @@ public sealed class StaffAttendanceScreen : ScreenBase
     {
         Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 6, 8, 6), StateCommon = { ShortText = { Color1 = Theme.Muted } }
     };
-    private readonly StatCard _total = new("Staff"), _present = new("Present"), _absent = new("Absent"), _leave = new("Leave"), _late = new("Late"), _early = new("Left early");
+    private readonly StatCard _total = new("Staff"), _present = new("Present"), _absent = new("Absent"), _leave = new("Leave"), _paidLeave = new("Paid leave"), _late = new("Late"), _early = new("Left early");
     private readonly AccessGrid _grid = new();
     private readonly bool _canEdit;
     private readonly IReadOnlyList<ScreenCommandGroup> _commands;
     private Dictionary<DateTime, string?> _holidays = [];
     private FilterBindingList<Row>? _list;
+    private List<int> _alwaysPresent = []; // Directors and the Principal: not listed, saved as present
     private (DateTime Date, string? TakenBy, DateTime? TakenOn)? _taken;
     private StaffSchedule? _schedule;
     private DateTime? _shown;
@@ -94,13 +97,13 @@ public sealed class StaffAttendanceScreen : ScreenBase
         var choose = new Card();
         choose.AddTop(fields);
         var stats = new EqualColumns { Padding = new Padding(0, Card.Gap, 0, 0) };
-        stats.Controls.AddRange([_total, _present, _absent, _leave, _late, _early]);
+        stats.Controls.AddRange([_total, _present, _absent, _leave, _paidLeave, _late, _early]);
 
         BuildGrid();
         var hint = new KryptonLabel
         {
             Dock = DockStyle.Bottom, Padding = new Padding(0, 6, 0, 0),
-            Text = _canEdit ? "Everyone starts present at the schedule's times. Change only those who differ: press A, L or P, or pick a time from the list. You can also type it: 815 means 08:15, and a time out of 3 means 15:00. Then Save."
+            Text = _canEdit ? "Everyone starts present at the schedule's times. Change only those who differ: press P, A, L, T or V (paid leave, with the reason in Remarks), or pick a time. Directors and the Principal are saved as present."
                             : "You can view staff attendance. Only an Admin can mark it.",
             StateCommon = { ShortText = { Color1 = Theme.Muted } }
         };
@@ -123,6 +126,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
                 new ScreenCommand("Present", Icons.Check, () => Mark(r => r.Status = "P")),
                 new ScreenCommand("Absent", Icons.Cross, () => Mark(r => r.Status = "A")),
                 new ScreenCommand("Leave", Icons.Calendar, () => Mark(r => r.Status = "L")),
+                new ScreenCommand("Paid leave", Icons.Calendar, MarkPaidLeave),
                 new ScreenCommand("Late", Icons.Clock, () => Mark(r => r.Status = "T"))),
             new("Time",
                 new ScreenCommand("All on time", Icons.Check, AllOnTime),
@@ -144,7 +148,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
     public override bool HasChanges => _dirty;
 
     public override string StatusText => _list is null ? "" :
-        $"{_list.Count:N0} staff · {Count("P") + Count("T"):N0} present · {Count("A"):N0} absent · {Count("L"):N0} leave · {Count("T"):N0} late · {LeftEarly:N0} left early";
+        $"{_list.Count:N0} staff · {Count("P") + Count("T"):N0} present · {Count("A"):N0} absent · {Count("L"):N0} leave · {Count(PaidLeave):N0} paid leave · {Count("T"):N0} late · {LeftEarly:N0} left early";
 
     private int Count(string status) => _list?.Count(r => r.Status == status) ?? 0;
     private int LeftEarly => _list?.Count(r => r.EarlyMinutes > 0) ?? 0;
@@ -160,7 +164,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
     {
         if (!_canEdit || _list is null || !HasSchedule()) return;
         _grid.EndEdit();
-        foreach (var r in _list.Where(r => !r.IsDirector && r.Status is "P" or "T"))
+        foreach (var r in _list.Where(r => r.Status is "P" or "T"))
         {
             r.TimeIn ??= StaffTimes.Text(_schedule!.CheckIn);
             r.TimeOut ??= StaffTimes.Text(_schedule!.CheckOut);
@@ -229,6 +233,12 @@ public sealed class StaffAttendanceScreen : ScreenBase
             }
             times[r] = (tin, tout);
         }
+        if (_list.AllItems.FirstOrDefault(r => r.NeedsReason) is { } unexplained)
+        {
+            Inform($"{unexplained.Name} is on paid leave. Write the reason in Remarks, then save.");
+            GoToRemarks(unexplained);
+            return false;
+        }
         if (HolidayText(date) is { } holiday &&
             KryptonMessageBox.Show($"{date:dddd dd/MM/yyyy} is {holiday}. Save staff attendance for it anyway?", "Save staff attendance",
                 KryptonMessageBoxButtons.YesNo, KryptonMessageBoxIcon.Question) != DialogResult.Yes)
@@ -236,6 +246,11 @@ public sealed class StaffAttendanceScreen : ScreenBase
         try
         {
             using var db = Ctx.Config.CreateContext(Ctx.Session);
+            if (_list.AllItems.Any(r => r.Status == PaidLeave) && !db.AttendanceStatuses.Any(s => s.Code == PaidLeave))
+            {
+                Inform("Paid leave is not set up on this database yet. Run sql/paid_leave_install.sql on it first.");
+                return false;
+            }
             var saved = db.StaffAttendance.Where(a => a.Date == date).ToDictionary(a => a.StaffId);
             var now = DateTime.Now;
             foreach (var r in _list.AllItems)
@@ -246,6 +261,11 @@ public sealed class StaffAttendanceScreen : ScreenBase
                 a.Remarks = string.IsNullOrWhiteSpace(r.Remarks) ? null : r.Remarks.Trim();
                 a.TakenBy = Ctx.Session.UserName;
                 a.TakenOn = now;
+            }
+            foreach (var id in _alwaysPresent)
+            {
+                if (!saved.TryGetValue(id, out var a)) db.StaffAttendance.Add(a = new StaffAttendance { Date = date, StaffId = id });
+                (a.Status, a.TimeIn, a.TimeOut, a.TakenBy, a.TakenOn) = ("P", _schedule?.CheckIn, _schedule?.CheckOut, Ctx.Session.UserName, now);
             }
             db.SaveChanges();
         }
@@ -275,7 +295,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
         _holidays.TryGetValue(date.Date, out var reason) ? $"a holiday{(string.IsNullOrWhiteSpace(reason) ? "" : $" ({reason.Trim()})")}"
         : date.DayOfWeek == DayOfWeek.Sunday ? "a Sunday" : null;
 
-    /// <summary>The staff working on the date (and anyone marked that day) with their marks; a day not taken starts with everyone present.</summary>
+    /// <summary>The staff who work here now and had not left by the date, with their marks; a day not taken starts with everyone present.</summary>
     private void ShowDay()
     {
         if (_loading) return;
@@ -293,12 +313,14 @@ public sealed class StaffAttendanceScreen : ScreenBase
         {
             using var db = Ctx.Config.CreateContext(Ctx.Session);
             var marks = db.StaffAttendance.AsNoTracking().Where(a => a.Date == date).ToDictionary(a => a.StaffId);
-            var ids = marks.Keys.ToList();
             var schedule = _schedule = StaffTimes.For(db.StaffSchedules.AsNoTracking().Where(s => s.From <= date && s.To >= date).ToList(), date);
             var campuses = db.Schools.AsNoTracking().ToDictionary(s => s.Id, s => SalarySheetScreen.CampusName(s.Name));
             var types = db.StaffTypes.AsNoTracking().ToDictionary(t => t.Id, t => (Kind: t.Kind?.Trim() ?? "", Name: t.Name?.Trim() ?? ""));
-            var staff = db.Staff.AsNoTracking().Where(s => s.LeftOn == null || s.LeftOn > date || ids.Contains(s.Id))
+            var working = db.Staff.AsNoTracking().Where(s => (s.LeftOn == null || s.LeftOn > date) && s.Flag != false)
                 .OrderBy(s => s.Name).ToList();
+            string PostOf(StaffMember s) => s.TypeId is int t && types.GetValueOrDefault(t).Name is { Length: > 0 } n ? n : s.Designation?.Trim() ?? "";
+            _alwaysPresent = working.Where(s => StaffTimes.AlwaysPresent(PostOf(s))).Select(s => s.Id).ToList();
+            var staff = working.Where(s => !_alwaysPresent.Contains(s.Id)).ToList();
             var monthStart = new DateTime(date.Year, date.Month, 1);
             var absences = db.StaffAttendance.AsNoTracking().Where(a => a.Status == "A" && a.Date >= monthStart && a.Date < date)
                 .GroupBy(a => a.StaffId).Select(g => new { g.Key, Count = g.Count() }).ToDictionary(x => x.Key, x => x.Count);
@@ -307,14 +329,13 @@ public sealed class StaffAttendanceScreen : ScreenBase
             {
                 var type = s.TypeId is int t ? types.GetValueOrDefault(t) : default;
                 var mark = marks.GetValueOrDefault(s.Id);
-                var director = string.Equals(type.Name, "Director", StringComparison.OrdinalIgnoreCase);
-                var scheduled = director || mark is null; // Anyone saved on the day keeps what was saved.
+                var scheduled = mark is null; // Anyone saved on the day keeps what was saved.
                 return new Row
                 {
-                    Sr = ++sr, Id = s.Id, Name = s.Name?.Trim() ?? "", Post = type.Name is { Length: > 0 } n ? n : s.Designation?.Trim() ?? "",
+                    Sr = ++sr, Id = s.Id, Name = s.Name?.Trim() ?? "", Post = PostOf(s),
                     Kind = type.Kind ?? "", Mobile = s.CellNo, AbsentThisMonth = absences.GetValueOrDefault(s.Id),
-                    Campus = s.BranchId is int b ? campuses.GetValueOrDefault(b, "") : "", IsDirector = director, Schedule = schedule,
-                    Status = director ? "P" : mark?.Status.Trim().ToUpperInvariant() ?? "P",
+                    Campus = s.BranchId is int b ? campuses.GetValueOrDefault(b, "") : "", Schedule = schedule,
+                    Status = mark?.Status.Trim().ToUpperInvariant() ?? "P",
                     TimeIn = TimeText(mark?.TimeIn, scheduled ? schedule?.CheckIn : null), TimeOut = TimeText(mark?.TimeOut, scheduled ? schedule?.CheckOut : null),
                     Remarks = mark?.Remarks,
                 };
@@ -401,7 +422,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
     private void RowChanged(Row row, string? property)
     {
         if (_loading) return;
-        if (property == nameof(Row.Status) && row.Status is "A" or "L")
+        if (property == nameof(Row.Status) && row.Status is "A" or "L" or PaidLeave)
         {
             row.TimeIn = row.TimeOut = null;
         }
@@ -448,6 +469,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
         _present.SetValue($"{Count("P") + Count("T"):N0}", Theme.Good);
         _absent.SetValue($"{Count("A"):N0}", Count("A") > 0 ? Theme.Error : null);
         _leave.SetValue($"{Count("L"):N0}");
+        _paidLeave.SetValue($"{Count(PaidLeave):N0}");
         _late.SetValue($"{Count("T"):N0}", Count("T") > 0 ? Theme.Warning : null);
         _early.SetValue($"{LeftEarly:N0}", LeftEarly > 0 ? Theme.Warning : null);
         RaiseStatusChanged();
@@ -473,7 +495,25 @@ public sealed class StaffAttendanceScreen : ScreenBase
     {
         if (!_canEdit) return;
         _grid.EndEdit();
-        foreach (var r in SelectedRows().Where(r => !r.IsDirector)) change(r);
+        foreach (var r in SelectedRows()) change(r);
+    }
+
+    /// <summary>Marks the selected staff on paid leave, then goes to Remarks for the reason.</summary>
+    private void MarkPaidLeave()
+    {
+        if (!_canEdit) return;
+        var rows = SelectedRows();
+        Mark(r => r.Status = PaidLeave);
+        if (rows.FirstOrDefault(r => r.NeedsReason) is { } row) GoToRemarks(row);
+    }
+
+    private void GoToRemarks(Row row)
+    {
+        var at = _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => ReferenceEquals(r.DataBoundItem, row));
+        if (at is null) return; // hidden by a filter
+        _grid.CurrentCell = at.Cells[nameof(Row.Remarks)];
+        _grid.Focus();
+        _grid.BeginEdit(true);
     }
 
     private void MoveDay(int days)
@@ -503,8 +543,7 @@ public sealed class StaffAttendanceScreen : ScreenBase
         _grid.FormatNumbers(nameof(Row.Mobile), NumberFormat.Phone);
         _grid.CanEditCell = (row, column) => _canEdit && _grid.Columns[column].DataPropertyName switch
         {
-            nameof(Row.Remarks) => true,
-            nameof(Row.Status) or nameof(Row.TimeIn) or nameof(Row.TimeOut) => _grid.Rows[row].DataBoundItem is Row { IsDirector: false },
+            nameof(Row.Remarks) or nameof(Row.Status) or nameof(Row.TimeIn) or nameof(Row.TimeOut) => true,
             _ => false,
         };
 
@@ -513,9 +552,9 @@ public sealed class StaffAttendanceScreen : ScreenBase
             if (e.RowIndex < 0 || _grid.Rows[e.RowIndex].DataBoundItem is not Row row) return;
             var column = _grid.Columns[e.ColumnIndex].DataPropertyName;
             if (column is nameof(Row.LateBy) or nameof(Row.EarlyBy)) e.CellStyle!.ForeColor = Theme.Warning;
-            if (row.IsDirector && column is nameof(Row.TimeIn) or nameof(Row.TimeOut)) e.CellStyle!.ForeColor = Theme.Muted;
+            if (column == nameof(Row.Remarks) && row.NeedsReason) e.CellStyle!.BackColor = Theme.Mix(Theme.Warning, Theme.CardBack, 0.75);
             if (column != nameof(Row.Status)) return;
-            e.CellStyle!.ForeColor = row.Status switch { "A" => Theme.Error, "T" => Theme.Warning, "L" => Theme.Accent, _ => Theme.Good };
+            e.CellStyle!.ForeColor = row.Status switch { "A" => Theme.Error, "T" => Theme.Warning, "L" or PaidLeave => Theme.Accent, _ => Theme.Good };
             e.CellStyle.Font = new Font(_grid.Font, FontStyle.Bold);
         };
         // The time lists also take a typed time, and one click on a time opens its list.
@@ -543,20 +582,21 @@ public sealed class StaffAttendanceScreen : ScreenBase
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || !IsTime(_grid.Rows[e.RowIndex].Cells[e.ColumnIndex]) || ModifierKeys != Keys.None) return;
             if (_grid.BeginEdit(false) && _grid.EditingControl is ComboBox combo) combo.DroppedDown = true;
         };
-        // P / A / L / T mark the selected staff, except while typing a time or remarks.
+        // P / A / L / T / V mark the selected staff, except while typing a time or remarks.
         _grid.KeyDown += (_, e) =>
         {
             if (_grid.IsCurrentCellInEditMode || _grid.CurrentCell?.OwningColumn?.DataPropertyName is nameof(Row.Remarks) or nameof(Row.TimeIn) or nameof(Row.TimeOut)) return;
-            var code = e.KeyCode switch { Keys.P => "P", Keys.A => "A", Keys.L => "L", Keys.T => "T", _ => null };
+            var code = e.KeyCode switch { Keys.P => "P", Keys.A => "A", Keys.L => "L", Keys.T => "T", Keys.V => PaidLeave, _ => null };
             if (code is null || e.Modifiers != Keys.None) return;
-            Mark(r => r.Status = code);
             e.Handled = e.SuppressKeyPress = true;
+            if (code == PaidLeave) { MarkPaidLeave(); return; }
+            Mark(r => r.Status = code);
             if (_grid.SelectedCells.Count <= 1 && _grid.CurrentCell is { } cell && cell.RowIndex + 1 < _grid.Rows.Count)
                 _grid.CurrentCell = _grid.Rows[cell.RowIndex + 1].Cells[cell.ColumnIndex];
         };
         _grid.CellDoubleClick += (_, e) =>
         {
-            if (!_canEdit || e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].DataPropertyName != nameof(Row.Status) || _grid.Rows[e.RowIndex].DataBoundItem is not Row { IsDirector: false } row) return;
+            if (!_canEdit || e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].DataPropertyName != nameof(Row.Status) || _grid.Rows[e.RowIndex].DataBoundItem is not Row row) return;
             var i = Array.FindIndex(Statuses, s => s.Code == row.Status);
             row.Status = Statuses[(i + 1) % Statuses.Length].Code;
         };

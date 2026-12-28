@@ -41,6 +41,8 @@ public sealed class MonthlyAttendanceReport : ReportView
         public int Absent { get; init; }
         public int Leave { get; init; }
         public int Late { get; init; }
+        /// <summary>Staff only: days of paid leave.</summary>
+        public int PaidLeave { get; init; }
         /// <summary>Staff only: the days they left before the schedule allows.</summary>
         public int LeftEarly { get; init; }
         public int Marked { get; init; }
@@ -138,7 +140,7 @@ public sealed class MonthlyAttendanceReport : ReportView
         grid.CellFormatting += (_, e) =>
         {
             if (e.ColumnIndex < 0 || !grid.Columns[e.ColumnIndex].Name.StartsWith('D') || e.Value is not string v) return;
-            e.CellStyle!.ForeColor = v switch { "A" => Theme.Error, "T" => Theme.Warning, "L" => Theme.Accent, "H" => Theme.Muted, _ => e.CellStyle.ForeColor };
+            e.CellStyle!.ForeColor = v switch { "A" => Theme.Error, "T" => Theme.Warning, "L" or "PL" => Theme.Accent, "H" => Theme.Muted, _ => e.CellStyle.ForeColor };
         };
     }
 

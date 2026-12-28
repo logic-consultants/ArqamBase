@@ -6,6 +6,12 @@ namespace ArqamBase.App.Core;
 /// <summary>Reading typed times, and working out late and early leaving from the staff schedule.</summary>
 public static class StaffTimes
 {
+    /// <summary>The attendance status of a paid leave: paid like a day present, with its reason in Remarks.</summary>
+    public const string PaidLeave = "V";
+
+    /// <summary>Whether a post is not marked daily: a Director or the Principal is always present and on time (a Vice Principal is marked).</summary>
+    public static bool AlwaysPresent(string? post) => post?.Trim().ToUpperInvariant() is "DIRECTOR" or "PRINCIPAL";
+
     /// <summary>The schedule covering a date, if any.</summary>
     public static StaffSchedule? For(IEnumerable<StaffSchedule> schedules, DateTime date) =>
         schedules.Where(s => s.From.Date <= date.Date && s.To.Date >= date.Date).MaxBy(s => s.From);

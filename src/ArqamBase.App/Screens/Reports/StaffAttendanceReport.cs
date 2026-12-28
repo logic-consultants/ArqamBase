@@ -34,7 +34,7 @@ public sealed class StaffAttendanceReport : ReportView
         AddShowButton();
         _month.SelectedIndexChanged += (_, _) => { if (!_filling) _ = ShowReportAsync(); };
         _kind.SelectedIndexChanged += (_, _) => Apply();
-        Hint = "P present, A absent, L leave, T late (counts as present), E days left early by the staff schedule, H holiday or Sunday; a blank day was not taken. Average time in is of the days a time was recorded.";
+        Hint = "P present, A absent, L leave, PL paid leave (not deducted from salary), T late (counts as present), E days left early by the staff schedule, H holiday or Sunday; a blank day was not taken. Average time in is of the days a time was recorded.";
         Grid.AddText(nameof(MonthlyAttendanceReport.Row.Cc), "ID", 50);
         MonthlyAttendanceReport.AddNameColumn(Grid);
         Grid.AddText(nameof(MonthlyAttendanceReport.Row.ClassName), "Post", 110);
@@ -43,6 +43,7 @@ public sealed class StaffAttendanceReport : ReportView
         AddNumber(nameof(MonthlyAttendanceReport.Row.Present), "P", 40);
         AddNumber(nameof(MonthlyAttendanceReport.Row.Absent), "A", 40);
         AddNumber(nameof(MonthlyAttendanceReport.Row.Leave), "L", 40);
+        AddNumber(nameof(MonthlyAttendanceReport.Row.PaidLeave), "PL", 40);
         AddNumber(nameof(MonthlyAttendanceReport.Row.Late), "T", 40);
         AddNumber(nameof(MonthlyAttendanceReport.Row.LeftEarly), "E", 40);
         AddNumber(nameof(MonthlyAttendanceReport.Row.Percent), "%", 45, sum: false);
@@ -64,7 +65,7 @@ public sealed class StaffAttendanceReport : ReportView
             if (rows.Count == 0) return [];
             var present = rows.Sum(r => r.Present + r.Late);
             var marked = rows.Sum(r => r.Marked);
-            return [("Staff", $"{rows.Count:N0}"), ("Absences", $"{rows.Sum(r => r.Absent):N0}"), ("Leave", $"{rows.Sum(r => r.Leave):N0}"),
+            return [("Staff", $"{rows.Count:N0}"), ("Absences", $"{rows.Sum(r => r.Absent):N0}"), ("Leave", $"{rows.Sum(r => r.Leave):N0}"), ("Paid leave", $"{rows.Sum(r => r.PaidLeave):N0}"),
                 ("Late", $"{rows.Sum(r => r.Late):N0}"), ("Left early", $"{rows.Sum(r => r.LeftEarly):N0}"), ("Attendance", AttendanceData.Percent(present, marked) is int p ? $"{p}%" : "not taken")];
         }
     }
@@ -117,9 +118,9 @@ public sealed class StaffAttendanceReport : ReportView
                 var times = marks.Where(m => m.TimeIn is not null).Select(m => m.TimeIn!.Value.TotalMinutes).ToList();
                 return new MonthlyAttendanceReport.Row
                 {
-                    Days = MonthlyAttendanceReport.DayCells(month, _holidays, marks.Select(m => (m.Date, m.Status))),
+                    Days = MonthlyAttendanceReport.DayCells(month, _holidays, marks.Select(m => (m.Date, m.Status == StaffTimes.PaidLeave ? "PL" : m.Status))),
                     Cc = s.Id, Name = s.Name, ClassName = s.Post, SectionName = s.Kind,
-                    Present = N("P"), Absent = N("A"), Leave = N("L"), Late = N("T"), Marked = marks.Count,
+                    Present = N("P"), Absent = N("A"), Leave = N("L"), PaidLeave = N(StaffTimes.PaidLeave), Late = N("T"), Marked = marks.Count,
                     LeftEarly = marks.Count(m => AttendanceData.CountsAsPresent(m.Status) && StaffTimes.EarlyBy(StaffTimes.For(_schedules, m.Date), m.TimeOut) > 0),
                     Percent = AttendanceData.Percent(marks.Count(m => AttendanceData.CountsAsPresent(m.Status)), marks.Count),
                     AverageTimeIn = times.Count == 0 ? "" : TimeSpan.FromMinutes(Math.Round(times.Average())).ToString("hh\\:mm"),

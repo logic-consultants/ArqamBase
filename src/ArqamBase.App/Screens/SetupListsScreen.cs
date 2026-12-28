@@ -473,7 +473,7 @@ internal sealed class UsersEditor(UserSession session, AppConfig config) : ListE
 internal sealed class AttendanceStatusEditor : ListEditor
 {
     public override string Title => "Attendance statuses";
-    public override string Hint => "The codes P, A, L and T are fixed. You can rename them and choose whether they count as present.";
+    public override string Hint => "The codes P, A, L, T and V (paid leave, staff only) are fixed. You can rename them and choose whether they count as present.";
     public override bool AllowAdd => false;
     public override bool AllowDelete => false;
 

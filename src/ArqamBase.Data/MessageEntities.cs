@@ -10,6 +10,15 @@ public class MessageTemplate
     public DateTime? UpdatedOn { get; set; }
 }
 
+/// <summary>The WhatsApp, email and SMS accounts for every computer, encrypted by the app (table tblMessageSettings, one row).</summary>
+public class MessageSettingsRow
+{
+    public int Id { get; set; }
+    public byte[] Data { get; set; } = [];
+    public string? UpdatedBy { get; set; }
+    public DateTime? UpdatedOn { get; set; }
+}
+
 /// <summary>One message sent, or tried, on one channel (table tblMessageLog).</summary>
 public class MessageLog
 {

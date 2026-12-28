@@ -1221,15 +1221,13 @@ public sealed class FeeLedgerScreen : ScreenBase
     {
         var channels = new[] { (_whatsApp, MessageChannel.WhatsApp), (_email, MessageChannel.Email), (_sms, MessageChannel.Sms) }
             .Where(c => c.Item1.Checked).Select(c => c.Item2).ToList();
-        if (MessageOut.Problem(Ctx.Config, MessageSettings.Load(), channels) is { } problem)
-        {
-            ShowSendResult(false, $"Receipt {receiptNo} not sent. {problem}");
-            return;
-        }
         ShowSendResult(true, $"Sending receipt {receiptNo}…");
         try
         {
+            var settings = await Task.Run(() => MessageSettings.Load(Ctx.Config, Ctx.Session));
             var row = await Task.Run(ReceiptMessage(receiptNo, date, mode, challans, stillDue, balanceBefore));
+            if (IsDisposed) return;
+            if (MessageOut.Problem(Ctx.Config, settings, channels, [row]) is { } problem) { ShowSendResult(false, $"Receipt {receiptNo} not sent. {problem}"); return; }
             var (ok, result) = await MessageOut.SendAsync(Ctx.Config, Ctx.Session, row, channels);
             if (!IsDisposed) ShowSendResult(ok, $"Receipt {receiptNo}: {result}");
         }

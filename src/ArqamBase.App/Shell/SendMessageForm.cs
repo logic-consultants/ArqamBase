@@ -13,16 +13,16 @@ public sealed class SendMessageForm : KryptonForm
     private readonly ScreenContext _ctx;
     private readonly MessageRow _row;
     private readonly KryptonCheckBox _byWhatsApp = new() { AutoSize = true }, _byEmail = new() { AutoSize = true }, _bySms = new() { AutoSize = true };
+    private readonly ComboBox _from = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190 };
     private readonly KryptonTextBox _subject = new() { Width = 520 };
     private readonly KryptonTextBox _body = new() { Width = 520, Height = 190, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical };
     private readonly KryptonLabel _status = new() { Text = "", AutoSize = true, MaximumSize = new Size(520, 0) };
     private readonly KryptonButton _send = new() { Text = "Send", Width = 100 }, _close = new() { Text = "Close", Width = 100, DialogResult = DialogResult.Cancel };
 
-    public SendMessageForm(ScreenContext ctx, MessageRow row, MessageChannel channel)
+    public SendMessageForm(ScreenContext ctx, MessageRow row, MessageChannel channel, MessageSettings settings)
     {
         _ctx = ctx;
         _row = row;
-        var settings = MessageSettings.Load();
         var test = MessageOut.IsTest(ctx.Config, settings);
         Text = $"Send message: {row.Name}";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -38,6 +38,10 @@ public sealed class SendMessageForm : KryptonForm
         _byWhatsApp.Checked = channel == MessageChannel.WhatsApp && _byWhatsApp.Enabled;
         _byEmail.Checked = channel == MessageChannel.Email && _byEmail.Enabled;
         _bySms.Checked = channel == MessageChannel.Sms && _bySms.Enabled;
+        _from.Items.AddRange(["Girls WhatsApp", "Boys WhatsApp"]);
+        _from.SelectedIndex = settings.SideOf(row) == SchoolSide.Boys ? 1 : 0;
+        _from.Enabled = _byWhatsApp.Checked;
+        _byWhatsApp.CheckedChanged += (_, _) => _from.Enabled = _byWhatsApp.Checked;
         _subject.Text = row.Subject;
         _body.Text = row.Body.ReplaceLineEndings("\r\n");
 
@@ -52,6 +56,8 @@ public sealed class SendMessageForm : KryptonForm
         t.Controls.Add(_byWhatsApp);
         t.Controls.Add(_byEmail);
         t.Controls.Add(_bySms);
+        t.Controls.Add(Caption("Send WhatsApp from"));
+        t.Controls.Add(_from);
         t.Controls.Add(Caption("Email subject"));
         t.Controls.Add(_subject);
         t.Controls.Add(Caption("Message (put * around words for bold on WhatsApp)"));
@@ -75,8 +81,9 @@ public sealed class SendMessageForm : KryptonForm
     {
         var channels = new[] { (_byWhatsApp, MessageChannel.WhatsApp), (_byEmail, MessageChannel.Email), (_bySms, MessageChannel.Sms) }
             .Where(c => c.Item1.Checked).Select(c => c.Item2).ToList();
+        _row.ChosenSide = _from.SelectedIndex == 1 ? SchoolSide.Boys : SchoolSide.Girls;
         if (channels.Count == 0) { _status.Text = "Tick WhatsApp, email or SMS."; return; }
-        if (MessageOut.Problem(_ctx.Config, MessageSettings.Load(), channels) is { } problem) { _status.Text = problem; return; }
+        if (MessageOut.Problem(_ctx.Config, MessageSettings.Load(_ctx.Config, _ctx.Session), channels, [_row]) is { } problem) { _status.Text = problem; return; }
         if (_body.Text.Trim().Length == 0) { _status.Text = "Write the message."; return; }
         if (MessageText.Unfilled($"{(channels.Contains(MessageChannel.Email) ? _subject.Text : "")} {_body.Text}") is { } field) { _status.Text = $"{field} was not filled in. Change it or take it out."; return; }
         _send.Enabled = false;
@@ -102,16 +109,17 @@ public sealed class SendMessageForm : KryptonForm
     public static async Task ShowAsync(IWin32Window owner, ScreenContext ctx, Func<MessageRow> build, MessageChannel channel)
     {
         MessageRow row;
+        MessageSettings settings;
         var old = Cursor.Current;
         Cursor.Current = Cursors.WaitCursor;
-        try { row = await Task.Run(build); }
+        try { (row, settings) = await Task.Run(() => (build(), MessageSettings.Load(ctx.Config, ctx.Session))); }
         catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
         {
             Program.ShowError("Could not prepare the message. Has sql/messages_install.sql been run on this database?", ex);
             return;
         }
         finally { Cursor.Current = old; }
-        using var form = new SendMessageForm(ctx, row, channel);
+        using var form = new SendMessageForm(ctx, row, channel, settings);
         form.ShowDialog(owner);
     }
 }

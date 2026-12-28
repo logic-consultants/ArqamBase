@@ -1,83 +1,11 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Mail;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace ArqamBase.App.Core;
-
-/// <summary>
-/// WhatsApp and email account details, kept encrypted for this Windows user on this computer, never in the database or the code.
-/// </summary>
-public sealed class MessageSettings
-{
-    public const string WppConnect = "Own gateway (WPPConnect)", GreenApi = "GreenAPI", WaApi = "waapi.app", Microsoft365 = "Microsoft 365 app registration", Smtp = "SMTP mail server";
-
-    public string WhatsAppProvider { get; set; } = WppConnect;
-
-    /// <summary>The own gateway's address, for example http://localhost:21465. Only used by the own gateway.</summary>
-    public string? ServerUrl { get; set; } = "http://localhost:21465";
-    public string? Instance { get; set; }
-    public string? ApiKey { get; set; }
-
-    public string EmailSignIn { get; set; } = Microsoft365;
-    public string? SendFrom { get; set; }
-    public string? ReplyTo { get; set; }
-    public string? TenantId { get; set; }
-    public string? ClientId { get; set; }
-    public string? ClientSecret { get; set; }
-    public string? SmtpServer { get; set; }
-    public int SmtpPort { get; set; } = 587;
-    public string? SmtpUser { get; set; }
-    public string? SmtpPassword { get; set; }
-
-    /// <summary>
-    /// The SMS Gateway for Android app on the school's phone: its local address (e.g. http://192.168.1.50:8080)
-    /// or https://api.sms-gate.app/3rdparty/v1 for its cloud server, with the username and password the app shows.
-    /// </summary>
-    public string? SmsServerUrl { get; set; }
-    public string? SmsUser { get; set; }
-    public string? SmsPassword { get; set; }
-
-    /// <summary>Everything goes to the test number and address instead. Always on except on the live database.</summary>
-    public bool TestMode { get; set; } = true;
-    public string? TestNumber { get; set; }
-    public string? TestEmail { get; set; }
-
-    public bool WhatsAppReady => !string.IsNullOrWhiteSpace(Instance) && !string.IsNullOrWhiteSpace(ApiKey)
-                                 && (WhatsAppProvider != WppConnect || Uri.TryCreate(ServerUrl?.Trim(), UriKind.Absolute, out _));
-
-    public bool SmsReady => Uri.TryCreate(SmsServerUrl?.Trim(), UriKind.Absolute, out _) && !string.IsNullOrWhiteSpace(SmsUser) && !string.IsNullOrWhiteSpace(SmsPassword);
-
-    public bool EmailReady => !string.IsNullOrWhiteSpace(SendFrom) && (EmailSignIn == Smtp
-        ? !string.IsNullOrWhiteSpace(SmtpServer)
-        : !string.IsNullOrWhiteSpace(TenantId) && !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret));
-
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ArqamBase.Messages");
-
-    private static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ArqamBase", "messaging.bin");
-
-    public static MessageSettings Load()
-    {
-        try
-        {
-            if (!File.Exists(FilePath)) return new MessageSettings();
-            return JsonSerializer.Deserialize<MessageSettings>(ProtectedData.Unprotect(File.ReadAllBytes(FilePath), Entropy, DataProtectionScope.CurrentUser)) ?? new MessageSettings();
-        }
-        catch (Exception ex) when (ex is IOException or CryptographicException or JsonException or UnauthorizedAccessException)
-        {
-            return new MessageSettings();
-        }
-    }
-
-    public void Save()
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllBytes(FilePath, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(this), Entropy, DataProtectionScope.CurrentUser));
-    }
-}
 
 /// <summary>A file sent with a message.</summary>
 public sealed record MessageFile(string Name, byte[] Content);
@@ -85,46 +13,47 @@ public sealed record MessageFile(string Name, byte[] Content);
 /// <summary>A message the provider refused, or could not be reached for.</summary>
 public sealed class MessageSendException(string message, Exception? inner = null) : Exception(message, inner);
 
-/// <summary>Sends one message; returns the provider's id for it, if it gives one.</summary>
+/// <summary>Sends one message (a WhatsApp from the Girls or Boys number); returns the provider's id for it, if it gives one.</summary>
 public interface IMessageSender
 {
-    Task<string?> WhatsAppAsync(string number, string text, MessageFile? file, CancellationToken cancel);
+    Task<string?> WhatsAppAsync(SchoolSide from, string number, string text, MessageFile? file, CancellationToken cancel);
     Task<string?> EmailAsync(string to, string subject, string text, MessageFile? file, CancellationToken cancel);
     Task<string?> SmsAsync(string number, string text, CancellationToken cancel);
 }
 
-/// <summary>Sends through the WhatsApp provider and email account in the settings.</summary>
+/// <summary>Sends through the WhatsApp, email and SMS accounts in the settings.</summary>
 public sealed class MessageSender(MessageSettings settings) : IMessageSender
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-    private string GreenUrl(string kind, string method)
+    private static string GreenUrl(WhatsAppAccount account, string kind, string method)
     {
         // The account's host starts with the first four digits of the instance id.
-        var id = settings.Instance!.Trim();
-        return $"https://{id[..Math.Min(4, id.Length)]}.{kind}.greenapi.com/waInstance{id}/{method}/{settings.ApiKey!.Trim()}";
+        var id = account.Instance!.Trim();
+        return $"https://{id[..Math.Min(4, id.Length)]}.{kind}.greenapi.com/waInstance{id}/{method}/{account.ApiKey!.Trim()}";
     }
 
-    private string WaApiUrl(string action) => $"https://waapi.app/api/v1/instances/{settings.Instance!.Trim()}/client/action/{action}";
+    private static string WaApiUrl(WhatsAppAccount account, string action) => $"https://waapi.app/api/v1/instances/{account.Instance!.Trim()}/client/action/{action}";
 
-    public async Task<string?> WhatsAppAsync(string number, string text, MessageFile? file, CancellationToken cancel)
+    public async Task<string?> WhatsAppAsync(SchoolSide from, string number, string text, MessageFile? file, CancellationToken cancel)
     {
-        if (settings.WhatsAppProvider == MessageSettings.WppConnect) return await WppSendAsync(number, text, file, cancel);
+        var account = settings.WhatsApp(from);
+        if (account.Provider == MessageSettings.WppConnect) return await WppSendAsync(account, number, text, file, cancel);
         var chat = $"{number}@c.us";
-        using var request = settings.WhatsAppProvider == MessageSettings.WaApi ? WaApiRequest(chat, text, file) : GreenRequest(chat, text, file);
+        using var request = account.Provider == MessageSettings.WaApi ? WaApiRequest(account, chat, text, file) : GreenRequest(account, chat, text, file);
         var reply = await SendAsync(request, cancel);
         return JsonNode.Parse(reply)?["idMessage"]?.GetValue<string>();
     }
 
-    private HttpRequestMessage WppRequest(HttpMethod method, string action, object? body = null)
+    private static HttpRequestMessage WppRequest(WhatsAppAccount account, HttpMethod method, string action, object? body = null)
     {
         // The address may be given with or without the gateway's /api part.
-        var server = settings.ServerUrl!.Trim().TrimEnd('/');
+        var server = account.ServerUrl!.Trim().TrimEnd('/');
         if (server.EndsWith("/api", StringComparison.OrdinalIgnoreCase)) server = server[..^4];
-        var url = $"{server}/api/{Uri.EscapeDataString(settings.Instance!.Trim())}/{action}";
+        var url = $"{server}/api/{Uri.EscapeDataString(account.Instance!.Trim())}/{action}";
         var request = new HttpRequestMessage(method, url);
         if (body is not null) request.Content = JsonContent.Create(body);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey!.Trim());
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.ApiKey!.Trim());
         return request;
     }
 
@@ -132,12 +61,12 @@ public sealed class MessageSender(MessageSettings settings) : IMessageSender
     /// The own WPPConnect gateway. Text goes to its queue (queue/message), which spaces the messages out so WhatsApp
     /// does not block the number; a voucher goes straight out through send-file, since the queue takes text only.
     /// </summary>
-    private async Task<string?> WppSendAsync(string number, string text, MessageFile? file, CancellationToken cancel)
+    private static async Task<string?> WppSendAsync(WhatsAppAccount account, string number, string text, MessageFile? file, CancellationToken cancel)
     {
         object body = file is null
             ? new { phone = new[] { number }, message = text }
             : new { phone = number, isGroup = false, isNewsletter = false, isLid = false, filename = file.Name, caption = text, base64 = $"data:application/pdf;base64,{Convert.ToBase64String(file.Content)}" };
-        using var request = WppRequest(HttpMethod.Post, file is null ? "queue/message" : "send-file", body);
+        using var request = WppRequest(account, HttpMethod.Post, file is null ? "queue/message" : "send-file", body);
         var answer = await SendAsync(request, cancel);
         JsonNode? reply;
         try { reply = JsonNode.Parse(answer); }
@@ -165,10 +94,10 @@ public sealed class MessageSender(MessageSettings settings) : IMessageSender
         return null;
     }
 
-    private HttpRequestMessage GreenRequest(string chat, string text, MessageFile? file)
+    private static HttpRequestMessage GreenRequest(WhatsAppAccount account, string chat, string text, MessageFile? file)
     {
         if (file is null)
-            return new HttpRequestMessage(HttpMethod.Post, GreenUrl("api", "sendMessage")) { Content = JsonContent.Create(new { chatId = chat, message = text }) };
+            return new HttpRequestMessage(HttpMethod.Post, GreenUrl(account, "api", "sendMessage")) { Content = JsonContent.Create(new { chatId = chat, message = text }) };
         var form = new MultipartFormDataContent
         {
             { new StringContent(chat), "chatId" },
@@ -176,30 +105,31 @@ public sealed class MessageSender(MessageSettings settings) : IMessageSender
             { new StringContent(text), "caption" },
             { new ByteArrayContent(file.Content), "file", file.Name },
         };
-        return new HttpRequestMessage(HttpMethod.Post, GreenUrl("media", "sendFileByUpload")) { Content = form };
+        return new HttpRequestMessage(HttpMethod.Post, GreenUrl(account, "media", "sendFileByUpload")) { Content = form };
     }
 
-    private HttpRequestMessage WaApiRequest(string chat, string text, MessageFile? file)
+    private static HttpRequestMessage WaApiRequest(WhatsAppAccount account, string chat, string text, MessageFile? file)
     {
         object body = file is null
             ? new { chatId = chat, message = text }
             : new { chatId = chat, mediaBase64 = Convert.ToBase64String(file.Content), mediaName = file.Name, mediaCaption = text };
-        var request = new HttpRequestMessage(HttpMethod.Post, WaApiUrl(file is null ? "send-message" : "send-media")) { Content = JsonContent.Create(body) };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey!.Trim());
+        var request = new HttpRequestMessage(HttpMethod.Post, WaApiUrl(account, file is null ? "send-message" : "send-media")) { Content = JsonContent.Create(body) };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", account.ApiKey!.Trim());
         return request;
     }
 
     /// <summary>Whether the WhatsApp account is connected. Sends no message.</summary>
-    public async Task<string> WhatsAppStateAsync(CancellationToken cancel)
+    public async Task<string> WhatsAppStateAsync(SchoolSide side, CancellationToken cancel)
     {
-        if (settings.WhatsAppProvider == MessageSettings.WaApi) return "Test this provider by sending to your test number.";
-        if (settings.WhatsAppProvider == MessageSettings.WppConnect)
+        var account = settings.WhatsApp(side);
+        if (account.Provider == MessageSettings.WaApi) return "Test this provider by sending to your test number.";
+        if (account.Provider == MessageSettings.WppConnect)
         {
-            using var check = WppRequest(HttpMethod.Get, "check-connection-session");
+            using var check = WppRequest(account, HttpMethod.Get, "check-connection-session");
             var state = JsonNode.Parse(await SendAsync(check, cancel));
             return state?["message"]?.ToString() ?? state?["status"]?.ToString() ?? "unknown";
         }
-        using var request = new HttpRequestMessage(HttpMethod.Get, GreenUrl("api", "getStateInstance"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, GreenUrl(account, "api", "getStateInstance"));
         var reply = await SendAsync(request, cancel);
         return JsonNode.Parse(reply)?["stateInstance"]?.GetValue<string>() ?? "unknown";
     }

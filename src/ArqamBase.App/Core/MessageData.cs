@@ -91,6 +91,12 @@ public sealed class MessageRow : INotifyPropertyChanged
     public string About { get; init; } = "";
     public string? Number { get; init; }
     public string? Email { get; init; }
+    /// <summary>The department or campus, which decides whose WhatsApp it goes from (MessageSettings.SideOf).</summary>
+    public string Route { get; init; } = MessageSettings.OtherRoute;
+    /// <summary>Whose WhatsApp the user chose to send from; null follows the route.</summary>
+    public SchoolSide? ChosenSide { get; set; }
+    /// <summary>Whose WhatsApp it goes from, to show in a list.</summary>
+    public string From { get; set; } = "";
     public string LastSent { get; set; } = "";
     public string Result { get => _result; set { _result = value; Changed(nameof(Result)); } }
 
@@ -153,7 +159,7 @@ public static class MessageData
                      join s in db.Students.AsNoTracking().Include(s => s.Family) on m.StudentId equals s.Id
                      join c in db.Classes.AsNoTracking() on r.ClassId equals c.Id
                      join sec in db.Sections.AsNoTracking() on r.SectionId equals sec.Id
-                     select new { Student = s, m.Status, ClassName = c.Name, SectionName = sec.Name }).ToList();
+                     select new { Student = s, m.Status, c.DepartmentId, ClassName = c.Name, SectionName = sec.Name }).ToList();
         return marks.OrderBy(x => x.ClassName).ThenBy(x => x.SectionName).ThenBy(x => x.Student.Name).Select(x =>
         {
             var status = x.Status.Trim().ToUpperInvariant();
@@ -164,7 +170,7 @@ public static class MessageData
                 ["Attendance"] = status switch { "A" => "is absent from school", "L" => "is on leave", "T" => "came late to school", _ => "is present at school" },
             };
             return Row(MessageKind.StudentAttendance, wording, values, x.Student.Id, values["Student"], values["Class"], StatusName(status), day.ToString("yyyy-MM-dd"),
-                Pick(x.Student.WhatsApp, x.Student.Family?.Mobile), x.Student.Email);
+                Pick(x.Student.WhatsApp, x.Student.Family?.Mobile), x.Student.Email, MessageSettings.DepartmentRoute(x.DepartmentId));
         }).ToList();
     }
 
@@ -199,7 +205,7 @@ public static class MessageData
             {
                 ["Name"] = Clean(x.s.Name), ["Post"] = post, ["Attendance"] = string.Join(" and ", parts), ["Date"] = day.ToString("dddd dd/MM/yyyy"), ["TimeIn"] = timeIn, ["TimeOut"] = timeOut,
             };
-            return Row(MessageKind.StaffAttendance, wording, values, x.s.Id, values["Name"], post, StatusName(status) + (early > 0 ? ", left early" : ""), day.ToString("yyyy-MM-dd"), x.s.CellNo, x.s.Email);
+            return Row(MessageKind.StaffAttendance, wording, values, x.s.Id, values["Name"], post, StatusName(status) + (early > 0 ? ", left early" : ""), day.ToString("yyyy-MM-dd"), x.s.CellNo, x.s.Email, MessageSettings.StaffRoute(x.s.BranchId));
         }).OfType<MessageRow>().OrderBy(r => r.Name).ToList();
     }
 
@@ -213,7 +219,8 @@ public static class MessageData
                    select s.Id).Distinct().ToList();
         var challans = FeeChallanData.Load(db, ids);
         var contacts = db.Students.AsNoTracking().Include(s => s.Family).Where(s => ids.Contains(s.Id))
-            .Select(s => new { s.Id, s.WhatsApp, s.Email, Mobile = s.Family!.Mobile }).ToDictionary(s => s.Id);
+            .Select(s => new { s.Id, s.WhatsApp, s.Email, s.ClassId, Mobile = s.Family!.Mobile }).ToDictionary(s => s.Id);
+        var routes = ClassRoutes(db);
         var school = voucherSchool(db);
         return challans.OrderBy(c => c.ClassName).ThenBy(c => c.SectionName).ThenBy(c => c.Name).Select(c =>
         {
@@ -221,7 +228,7 @@ public static class MessageData
             var values = ChallanValues(c);
             var voucher = kind == MessageKind.FeeVoucher;
             return Row(kind, wording, values, c.Cc, values["Student"], values["Class"], $"Rs {values["Amount"]}", c.Periods[..Math.Min(c.Periods.Length, 50)],
-                Pick(contact.WhatsApp, contact.Mobile), contact.Email,
+                Pick(contact.WhatsApp, contact.Mobile), contact.Email, RouteOf(routes, contact.ClassId),
                 voucher ? $"Fee voucher {c.Cc}.pdf" : null, voucher ? () => Challans.Create([c], school, config.ChallanBank, config.ChallanLateFee) : null);
         }).ToList();
     }
@@ -267,7 +274,7 @@ public static class MessageData
             var voucher = new SalaryVoucher(s.Id, Clean(s.Name), post, SalarySheetScreen.CampusName(schoolName), month, l.BasicSalary ?? 0, l.Days ?? 0, l.AbsentLeave ?? 0,
                 l.Incentive ?? 0, l.Deduction ?? 0, l.Scf ?? 0, l.Security ?? 0, l.AdvanceDeducted ?? 0, l.AdvanceBalance ?? 0, l.AmountPaid ?? 0, Clean(l.PayMethod), l.RemainingSecurity);
             var values = new Dictionary<string, string> { ["Name"] = voucher.Name, ["Post"] = post, ["Month"] = month, ["Amount"] = voucher.Paid.ToString("N0") };
-            return Row(MessageKind.SalaryVoucher, wording, values, s.Id, voucher.Name, post, $"Rs {values["Amount"]}", head.Period, s.CellNo, s.Email,
+            return Row(MessageKind.SalaryVoucher, wording, values, s.Id, voucher.Name, post, $"Rs {values["Amount"]}", head.Period, s.CellNo, s.Email, MessageSettings.StaffRoute(s.BranchId),
                 $"Salary voucher {s.Id} {month}.pdf", () => Printing.SalaryVouchers.Create(voucher, schoolName, school));
         }).OrderBy(r => r.Name).ToList();
     }
@@ -328,15 +335,15 @@ public static class MessageData
         if (kind == MessageKind.Message)
             foreach (var (key, value) in OwnFields(db, fees, cc)[cc]) values[key] = value;
         foreach (var (key, value) in more ?? new Dictionary<string, string>()) values[key] = value;
-        return Row(kind, MessageText.Wording(db)[kind], values, cc, values["Student"], values["Class"], "", refKey, Pick(s.WhatsApp, s.Mobile), s.Email, fileName, document);
+        return Row(kind, MessageText.Wording(db)[kind], values, cc, values["Student"], values["Class"], "", refKey, Pick(s.WhatsApp, s.Mobile), s.Email, RouteOf(ClassRoutes(db), s.ClassId), fileName, document);
     }
 
-    /// <summary>A message to a family: to the father's mobile, else a child's WhatsApp number, and a child's email. The student fields list the children on roll, and the fee fields add them up.</summary>
+    /// <summary>A message to a family: to the father's mobile, else a child's WhatsApp number, and a child's email, from the WhatsApp of the eldest child's section. The student fields list the children on roll, and the fee fields add them up.</summary>
     public static MessageRow ForFamily(ArqamDbContext db, int familyId, bool fees = true)
     {
         var f = db.Families.AsNoTracking().Where(x => x.Id == familyId).Select(x => new { x.FatherName, x.Mobile }).First();
         var children = db.Students.AsNoTracking().Where(s => s.FamilyId == familyId).OrderByDescending(s => s.OnRoll).ThenBy(s => s.Id)
-            .Select(s => new { s.Id, s.Name, s.OnRoll, s.WhatsApp, s.Email }).ToList();
+            .Select(s => new { s.Id, s.Name, s.OnRoll, s.WhatsApp, s.Email, s.ClassId }).ToList();
         var onRoll = children.Where(c => c.OnRoll).ToList();
         var own = OwnFields(db, fees: false);
         string List(string field) => string.Join(", ", onRoll.Select(c => own[c.Id][field]).Where(v => v.Length > 0));
@@ -353,8 +360,16 @@ public static class MessageData
         }
         var number = Pick(f.Mobile, children.Select(c => c.WhatsApp).FirstOrDefault(w => !string.IsNullOrWhiteSpace(w)));
         var email = children.Select(c => c.Email).FirstOrDefault(e => !string.IsNullOrWhiteSpace(e));
-        return Row(MessageKind.Message, MessageText.Wording(db)[MessageKind.Message], values, familyId, values["Father"], $"Family {familyId}", "", $"Family {familyId}", number, email);
+        return Row(MessageKind.Message, MessageText.Wording(db)[MessageKind.Message], values, familyId, values["Father"], $"Family {familyId}", "", $"Family {familyId}", number, email,
+            RouteOf(ClassRoutes(db), children.Select(c => c.ClassId).FirstOrDefault()));
     }
+
+    /// <summary>Each class's route: its department.</summary>
+    public static Dictionary<int, string> ClassRoutes(ArqamDbContext db) =>
+        db.Classes.AsNoTracking().Select(c => new { c.Id, c.DepartmentId }).ToDictionary(c => c.Id, c => MessageSettings.DepartmentRoute(c.DepartmentId));
+
+    public static string RouteOf(IReadOnlyDictionary<int, string> routes, int? classId) =>
+        classId is int c ? routes.GetValueOrDefault(c, MessageSettings.OtherRoute) : MessageSettings.OtherRoute;
 
     private static string ClassText(ArqamDbContext db, int? classId, int? sectionId)
     {
@@ -364,10 +379,11 @@ public static class MessageData
     }
 
     private static MessageRow Row(MessageKind kind, (string Subject, string Body) wording, Dictionary<string, string> values, int id, string name, string detail, string about, string refKey,
-        string? number, string? email, string? fileName = null, Func<IDocument>? document = null) => new()
+        string? number, string? email, string route, string? fileName = null, Func<IDocument>? document = null) => new()
     {
         Kind = kind, Id = id, Name = name, Detail = detail, About = about, RefKey = refKey, Number = MessageText.WhatsAppNumber(number),
         Email = string.IsNullOrWhiteSpace(email) ? null : email.Trim(), Subject = MessageText.Fill(wording.Subject, values), Body = MessageText.Fill(wording.Body, values),
+        Route = route,
         FileName = fileName, Document = document,
     };
 }

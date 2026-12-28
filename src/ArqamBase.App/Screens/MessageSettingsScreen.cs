@@ -1,16 +1,18 @@
 using ArqamBase.App.Controls;
 using ArqamBase.App.Core;
 using Krypton.Toolkit;
+using Microsoft.EntityFrameworkCore;
 
 namespace ArqamBase.App.Screens;
 
 /// <summary>
-/// The WhatsApp and email accounts messages go out through, and where test messages go. Kept encrypted for this Windows user
-/// on this computer, so each computer that sends is set up once.
+/// The Girls and Boys WhatsApp, email and SMS accounts messages go out through, which WhatsApp each section uses, and where test
+/// messages go. Kept encrypted in the database, so they are entered once for every computer.
 /// </summary>
 public sealed class MessageSettingsScreen : ScreenBase
 {
-    private readonly MessageSettings _settings = MessageSettings.Load();
+    private readonly MessageSettings _settings;
+    private readonly List<BindingSource> _whatsApp = [];
     private readonly BindingSource _bs = new();
     private readonly KryptonCheckBox _test = new() { Text = "Test mode: send everything to the test number and email", AutoSize = true };
     private readonly KryptonLabel _state = new() { AutoSize = true, StateCommon = { ShortText = { Color1 = Theme.Muted } } };
@@ -18,15 +20,9 @@ public sealed class MessageSettingsScreen : ScreenBase
 
     public MessageSettingsScreen(ScreenContext ctx) : base(ctx)
     {
+        _settings = MessageSettings.Load(ctx.Config, ctx.Session);
         _bs.DataSource = _settings;
-
-        var whatsApp = new FieldPanel(2);
-        whatsApp.Add("Provider", Inputs.Combo<string>(_bs, nameof(MessageSettings.WhatsAppProvider), [(MessageSettings.WppConnect, MessageSettings.WppConnect), (MessageSettings.GreenApi, MessageSettings.GreenApi), (MessageSettings.WaApi, MessageSettings.WaApi)]));
-        whatsApp.Add("Server address (own gateway)", Inputs.Text(_bs, nameof(MessageSettings.ServerUrl)));
-        whatsApp.Add("Instance or session", Inputs.Text(_bs, nameof(MessageSettings.Instance)));
-        whatsApp.Add("API key or token", Secret(nameof(MessageSettings.ApiKey)));
-        var whatsAppCard = new Card("WhatsApp");
-        whatsAppCard.AddTop(whatsApp);
+        var (girlsCard, boysCard) = (WhatsAppCard(SchoolSide.Girls), WhatsAppCard(SchoolSide.Boys));
 
         var email = new FieldPanel(2);
         email.Add("Send from", Inputs.Text(_bs, nameof(MessageSettings.SendFrom)));
@@ -63,52 +59,117 @@ public sealed class MessageSettingsScreen : ScreenBase
         testCard.AddTop(test, _test, _state);
 
         var content = new StackPanel();
-        content.AddTop(whatsAppCard, emailCard, smsCard, testCard);
+        if ((_settings.LoadError ?? (_settings.FromComputer ? "Nothing is saved in the database yet. What you see is from this computer: check it, then press Save, and every computer will use it." : null)) is { } notice)
+            content.AddTop(new KryptonLabel { Text = notice, AutoSize = true, Padding = new Padding(8, 4, 8, 8), StateCommon = { ShortText = { Color1 = Theme.Warning } } });
+        content.AddTop(girlsCard, boysCard, RoutesCard(), emailCard, smsCard, testCard);
         var scroll = new KryptonPanel { Dock = DockStyle.Fill, AutoScroll = true };
         scroll.Controls.Add(content);
         Controls.Add(scroll);
         _bs.CurrentItemChanged += (_, _) => { _dirty = true; RaiseStatusChanged(); };
-        _state.Text = string.Equals(ctx.Config.Database, "ArqamBase_be", StringComparison.OrdinalIgnoreCase)
-            ? "Keys are stored encrypted for you on this computer."
-            : $"This is the {ctx.Config.Database} database, so messages always go to the test number and email, even with test mode off. Keys are stored encrypted for you on this computer.";
-        _dirty = false;
+        var live = !MessageOut.MustTest(ctx.Config);
+        _state.Text = (live ? "" : $"This is the {ctx.Config.Database} database, so messages always go to the test number and email, even with test mode off.\n")
+            + "These settings are kept in the database, encrypted, and used by every computer. Test mode is also for every computer.";
+        // Settings from before they were kept in the database wait for one Save, so they count as a change.
+        _dirty = _settings is { FromComputer: true, Girls.Ready: true };
     }
 
     public override bool SupportsRecords => true;
     public override bool HasChanges => _dirty;
     public override string StatusText => _dirty ? "Unsaved changes" : "Message settings";
     public override IReadOnlyList<ScreenCommandGroup> Commands =>
-        [new("Check", new ScreenCommand("Check WhatsApp", Icons.Chat, () => _ = CheckAsync()), new ScreenCommand("Send test SMS", Icons.Send, () => _ = TestSmsAsync()))];
+        [new("Check", new ScreenCommand("Check Girls WhatsApp", Icons.Chat, () => _ = CheckAsync(SchoolSide.Girls)), new ScreenCommand("Check Boys WhatsApp", Icons.Chat, () => _ = CheckAsync(SchoolSide.Boys)), new ScreenCommand("Send test SMS", Icons.Send, () => _ = TestSmsAsync())),
+         new("WhatsApp", new ScreenCommand("Swap Girls and Boys", Icons.Refresh, Swap))];
 
-    private KryptonTextBox Secret(string property)
+    private KryptonTextBox Secret(string property, BindingSource? source = null)
     {
-        var box = Inputs.Text(_bs, property);
+        var box = Inputs.Text(source ?? _bs, property);
         box.UseSystemPasswordChar = true;
         return box;
+    }
+
+    private Card WhatsAppCard(SchoolSide side)
+    {
+        var source = new BindingSource { DataSource = _settings.WhatsApp(side) };
+        _whatsApp.Add(source);
+        var fields = new FieldPanel(2);
+        fields.Add("Provider", Inputs.Combo<string>(source, nameof(WhatsAppAccount.Provider), [(MessageSettings.WppConnect, MessageSettings.WppConnect), (MessageSettings.GreenApi, MessageSettings.GreenApi), (MessageSettings.WaApi, MessageSettings.WaApi)]));
+        fields.Add("Server address (own gateway)", Inputs.Text(source, nameof(WhatsAppAccount.ServerUrl)));
+        fields.Add("Instance or session", Inputs.Text(source, nameof(WhatsAppAccount.Instance)));
+        fields.Add("API key or token", Secret(nameof(WhatsAppAccount.ApiKey), source));
+        source.CurrentItemChanged += (_, _) => { _dirty = true; RaiseStatusChanged(); };
+        var card = new Card($"{side} WhatsApp");
+        card.AddTop(fields);
+        return card;
+    }
+
+    /// <summary>Which WhatsApp each department's students, each campus's staff and everyone else use.</summary>
+    private Card RoutesCard()
+    {
+        var fields = new FieldPanel(4);
+        var routes = new List<(string Route, string Name)>();
+        try
+        {
+            using var db = Ctx.Config.CreateContext(Ctx.Session);
+            routes.AddRange(db.Departments.AsNoTracking().OrderBy(d => d.Id).ToList().Select(d => (MessageSettings.DepartmentRoute(d.Id), d.Name?.Trim() ?? $"Department {d.Id}")));
+            routes.AddRange(db.Schools.AsNoTracking().OrderBy(s => s.Id).ToList().Select(s => (MessageSettings.StaffRoute(s.Id), $"Staff: {((SchoolSide)s.Id is SchoolSide.Girls or SchoolSide.Boys ? $"{(SchoolSide)s.Id} campus" : s.Name?.Trim())}")));
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) { Program.ShowError("Could not read the departments.", ex); }
+        routes.Add((MessageSettings.OtherRoute, "No class or campus"));
+        foreach (var (route, name) in routes)
+        {
+            var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            box.Items.AddRange([SchoolSide.Girls, SchoolSide.Boys]);
+            box.SelectedItem = _settings.Routes.GetValueOrDefault(route, SchoolSide.Girls);
+            box.SelectedIndexChanged += (_, _) => { _settings.Routes[route] = (SchoolSide)box.SelectedItem!; _dirty = true; RaiseStatusChanged(); };
+            fields.Add(name, box);
+        }
+        var card = new Card("Which WhatsApp each section uses");
+        card.AddTop(fields, new KryptonLabel
+        {
+            AutoSize = true, StateCommon = { ShortText = { Color1 = Theme.Muted } }, Padding = new Padding(0, 4, 0, 0),
+            Text = "A family with children in both schools gets messages from the WhatsApp of the first child on roll. The sender can choose the other one.",
+        });
+        return card;
+    }
+
+    /// <summary>Exchanges the two accounts, for when they were entered the wrong way round.</summary>
+    private void Swap()
+    {
+        CommitPendingEdits();
+        (_settings.Girls, _settings.Boys) = (_settings.Boys, _settings.Girls);
+        _whatsApp[0].DataSource = _settings.Girls;
+        _whatsApp[1].DataSource = _settings.Boys;
+        _dirty = true;
+        RaiseStatusChanged();
     }
 
     protected override void CommitPendingEdits()
     {
         FindForm()?.Validate();
         _bs.EndEdit();
+        foreach (var source in _whatsApp) source.EndEdit();
     }
 
     public override bool SaveChanges()
     {
         CommitPendingEdits();
-        try { _settings.Save(); }
-        catch (Exception ex) when (ex is IOException or System.Security.Cryptography.CryptographicException) { Program.ShowError("Could not save the settings.", ex); return false; }
+        try { _settings.Save(Ctx.Config, Ctx.Session); }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.SqlClient.SqlException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            Program.ShowError("Could not save the settings. Has sql/message_settings_install.sql been run on this database?", ex);
+            return false;
+        }
         _dirty = false;
         RaiseStatusChanged();
         return true;
     }
 
     /// <summary>Asks the provider whether the WhatsApp account is connected. Sends no message.</summary>
-    private async Task CheckAsync()
+    private async Task CheckAsync(SchoolSide side)
     {
         CommitPendingEdits();
-        if (!_settings.WhatsAppReady) { Inform("Enter the instance and API key first."); return; }
-        try { Inform($"WhatsApp: {await new MessageSender(_settings).WhatsAppStateAsync(CancellationToken.None)}"); }
+        if (!_settings.WhatsApp(side).Ready) { Inform($"Enter the {side} server address, instance and API key first."); return; }
+        try { Inform($"{side} WhatsApp: {await new MessageSender(_settings).WhatsAppStateAsync(side, CancellationToken.None)}"); }
         catch (MessageSendException ex) { Inform(ex.Message); }
     }
 

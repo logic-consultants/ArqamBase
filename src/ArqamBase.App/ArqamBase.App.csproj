@@ -34,6 +34,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationDefaultFont>Segoe UI, 9pt</ApplicationDefaultFont>
+    <AssemblyTitle>Arqam Base Campus Management System</AssemblyTitle>
   </PropertyGroup>
 
 </Project>

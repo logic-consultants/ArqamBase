@@ -31,12 +31,16 @@ public sealed class SendToScreen : ScreenBase
         public bool Active { get; init; }
         public string Status => Active ? "" : "Left";
         public string NumberText => Number is null ? "" : $"+{Number}";
+        /// <summary>The department or campus, which decides whose WhatsApp it goes from.</summary>
+        public string Route { get; init; } = MessageSettings.OtherRoute;
+        /// <summary>Whose WhatsApp it goes from: Girls or Boys.</summary>
+        public string From { get; set; } = "";
         public string Result { get; set; } = "";
         /// <summary>What the message fields say for this person.</summary>
         internal Dictionary<string, string> Fields { get; init; } = [];
     }
 
-    private readonly ComboBox _who = Bar.Combo(120), _group = Bar.Combo(190);
+    private readonly ComboBox _who = Bar.Combo(120), _group = Bar.Combo(190), _from = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly KryptonTextBox _search = Bar.Search("Search name or ID", 200);
     private readonly KryptonCheckBox _left = new() { Text = "Show left", AutoSize = true, Margin = new Padding(0, 6, Bar.Gap, 3) };
     private readonly KryptonButton _tickAll = Bar.Button("Tick all shown"), _tickNone = Bar.Button("Untick all"), _clear = Bar.Button("Clear filters");
@@ -53,6 +57,7 @@ public sealed class SendToScreen : ScreenBase
     private readonly IReadOnlyList<ScreenCommandGroup> _commands;
     private readonly IMessageSender? _sender;
     private FilterBindingList<Person>? _list;
+    private MessageSettings? _settings;
     private CancellationTokenSource? _stop;
     private string _standard = "";
     private int _load;
@@ -67,6 +72,8 @@ public sealed class SendToScreen : ScreenBase
         _filling = true;
         _who.Items.AddRange(["Students", "Staff"]);
         _who.SelectedIndex = 0;
+        _from.Items.AddRange(["By section (automatic)", "Girls WhatsApp", "Boys WhatsApp"]);
+        _from.SelectedIndex = 0;
         _filling = false;
 
         _grid.AddCheck(nameof(Person.Send), "Send", 65);
@@ -75,6 +82,7 @@ public sealed class SendToScreen : ScreenBase
         _grid.AddText(nameof(Person.Father), "Father name", 150, readOnly: true);
         _grid.AddText(nameof(Person.Detail), "Class or post", 140, readOnly: true);
         _grid.AddText(nameof(Person.NumberText), "Number", 125, readOnly: true);
+        _grid.AddText(nameof(Person.From), "Sent from", 85, readOnly: true);
         _grid.AddText(nameof(Person.Result), "Result", 200, readOnly: true);
         _grid.AddText(nameof(Person.Email), "Email", 160, readOnly: true);
         _grid.AddText(nameof(Person.Status), "Status", 75, readOnly: true);
@@ -97,7 +105,7 @@ public sealed class SendToScreen : ScreenBase
         var words = new Panel { Dock = DockStyle.Top, Height = Theme.RowHeight + 6, Padding = new Padding(0, 4, 0, 2), BackColor = Color.Transparent };
         words.Controls.AddRange([new KryptonLabel { Text = "Message", Dock = DockStyle.Left, AutoSize = true, LabelStyle = LabelStyle.BoldControl }, _fields]);
         // Docked from the top, so added last to first.
-        write.Controls.AddRange([_preview, Caption("What the selected person gets"), _body, words, _subject, Caption("Email subject"), by, Caption("Send by"), foot]);
+        write.Controls.AddRange([_preview, Caption("What the selected person gets"), _body, words, _subject, Caption("Email subject"), _from, Caption("Send WhatsApp from"), by, Caption("Send by"), foot]);
 
         var people = new KryptonPanel { Dock = DockStyle.Fill };
         people.Controls.Add(_grid);
@@ -117,6 +125,7 @@ public sealed class SendToScreen : ScreenBase
         _tickAll.Click += (_, _) => Tick(true);
         _tickNone.Click += (_, _) => Tick(false);
         _clear.Click += (_, _) => ClearFilters();
+        _from.SelectedIndexChanged += (_, _) => ShowFrom();
         foreach (var c in new[] { _byWhatsApp, _bySms, _byEmail }) c.CheckedChanged += (_, _) => { ShowState(); ShowPreview(); };
         _body.TextChanged += (_, _) => ShowPreview();
         _send.Click += (_, _) => _ = SendAsync();
@@ -129,6 +138,8 @@ public sealed class SendToScreen : ScreenBase
     private static KryptonLabel Caption(string text) => new() { Text = text, Dock = DockStyle.Top, AutoSize = true, LabelStyle = LabelStyle.BoldControl, Padding = new Padding(0, 6, 0, 0) };
 
     private bool Staff => _who.SelectedIndex == 1;
+    /// <summary>The WhatsApp chosen for everyone, or null for each section's own.</summary>
+    private SchoolSide? ChosenSide => _from.SelectedIndex switch { 1 => SchoolSide.Girls, 2 => SchoolSide.Boys, _ => null };
     private List<Person> Ticked => _list?.AllItems.Where(p => p.Send).ToList() ?? [];
     private List<MessageChannel> Channels =>
         [.. new[] { (_byWhatsApp, MessageChannel.WhatsApp), (_byEmail, MessageChannel.Email), (_bySms, MessageChannel.Sms) }.Where(c => c.Item1.Checked).Select(c => c.Item2)];
@@ -156,10 +167,10 @@ public sealed class SendToScreen : ScreenBase
         UseWaitCursor = true;
         try
         {
-            var (people, groups, text) = await Task.Run(() =>
+            var ((people, groups, text), settings) = await Task.Run(() =>
             {
                 using var db = Ctx.Config.CreateContext(Ctx.Session);
-                return staff ? ReadStaff(db) : ReadStudents(db, _fees);
+                return (staff ? ReadStaff(db) : ReadStudents(db, _fees), MessageSettings.Load(Ctx.Config, Ctx.Session));
             });
             if (IsDisposed || load != _load) return;
             _filling = true;
@@ -172,10 +183,12 @@ public sealed class SendToScreen : ScreenBase
             if (_body.Text.Trim().Length == 0 || _body.Text == _standard) _body.Text = standard;
             _standard = standard;
             _fields.Show(FieldNames(staff));
+            _settings = settings;
+            foreach (var p in people) p.From = $"{ChosenSide ?? settings.SideOf(p.Route)}";
             _list = new FilterBindingList<Person>(people);
             _grid.Bind(_list);
             ApplySearch();
-            ShowBanner();
+            ShowBanner(settings);
             ShowState();
             ShowPreview();
         }
@@ -188,6 +201,7 @@ public sealed class SendToScreen : ScreenBase
     private static (List<Person>, List<string>, string) ReadStudents(ArqamBase.Data.ArqamDbContext db, bool fees)
     {
         var fields = MessageData.OwnFields(db, fees);
+        var routes = MessageData.ClassRoutes(db);
         var classes = db.Classes.AsNoTracking().OrderBy(c => c.SortName).ThenBy(c => c.Name).ToList();
         var className = classes.ToDictionary(c => c.Id, c => c.Name?.Trim() ?? "");
         var sections = db.Sections.AsNoTracking().ToDictionary(s => s.Id, s => s.Name?.Trim() ?? "");
@@ -195,7 +209,7 @@ public sealed class SendToScreen : ScreenBase
             .Select(s => new { s.Id, s.Name, s.OnRoll, s.ClassId, s.SectionId, s.WhatsApp, s.Email, Father = s.Family!.FatherName, Mobile = s.Family!.Mobile }).ToList()
             .Select(s => new Person
             {
-                Id = s.Id, Name = s.Name?.Trim() ?? "", Father = s.Father?.Trim() ?? "", Active = s.OnRoll,
+                Id = s.Id, Name = s.Name?.Trim() ?? "", Father = s.Father?.Trim() ?? "", Active = s.OnRoll, Route = MessageData.RouteOf(routes, s.ClassId),
                 Detail = $"{(s.ClassId is int c ? className.GetValueOrDefault(c, "") : "")} · {(s.SectionId is int x ? sections.GetValueOrDefault(x, "") : "")}".Trim(' ', '·'),
                 Number = MessageText.WhatsAppNumber(Clean(s.WhatsApp) ?? s.Mobile), Email = Clean(s.Email), Fields = fields.GetValueOrDefault(s.Id) ?? [],
             }).OrderBy(p => p.Name).ToList();
@@ -207,7 +221,7 @@ public sealed class SendToScreen : ScreenBase
         var posts = db.StaffTypes.AsNoTracking().ToDictionary(t => t.Id, t => t.Name?.Trim() ?? "");
         var people = db.Staff.AsNoTracking().ToList().Select(s => (Staff: s, Post: (s.TypeId is int t ? Clean(posts.GetValueOrDefault(t)) : null) ?? s.Designation?.Trim() ?? "")).Select(x => new Person
         {
-            Id = x.Staff.Id, Name = x.Staff.Name?.Trim() ?? "", Active = x.Staff.LeftOn is null, Detail = x.Post,
+            Id = x.Staff.Id, Name = x.Staff.Name?.Trim() ?? "", Active = x.Staff.LeftOn is null, Detail = x.Post, Route = MessageSettings.StaffRoute(x.Staff.BranchId),
             Number = MessageText.WhatsAppNumber(x.Staff.CellNo), Email = Clean(x.Staff.Email),
             Fields = new() { ["Name"] = x.Staff.Name?.Trim() ?? "", ["ID"] = $"{x.Staff.Id}", ["Post"] = x.Post, ["Date"] = DateTime.Today.ToString("dd/MM/yyyy") },
         }).OrderBy(p => p.Name).ToList();
@@ -235,9 +249,8 @@ public sealed class SendToScreen : ScreenBase
         ShowState();
     }
 
-    private void ShowBanner()
+    private void ShowBanner(MessageSettings settings)
     {
-        var settings = MessageSettings.Load();
         var test = MessageOut.IsTest(Ctx.Config, settings);
         _banner.Visible = test;
         _banner.Text = $"TEST MODE: messages go to {settings.TestNumber ?? "(no test number)"} and {settings.TestEmail ?? "(no test email)"}, not to the people ticked.";
@@ -256,11 +269,19 @@ public sealed class SendToScreen : ScreenBase
     private string FieldNames(bool staff) => staff ? StaffFields
         : _fees ? MessageType.Of(MessageKind.Message).Fields : System.Text.RegularExpressions.Regex.Replace(MessageType.Of(MessageKind.Message).Fields, @"\{(Fee|Pending \w+)\} ", "");
 
+    /// <summary>Shows whose WhatsApp each person's message goes from.</summary>
+    private void ShowFrom()
+    {
+        if (_list is null || _settings is null) return;
+        foreach (var p in _list.AllItems) p.From = $"{ChosenSide ?? _settings.SideOf(p.Route)}";
+        _grid.Invalidate();
+    }
+
     private MessageRow Row(Person p, bool staff)
     {
         return new MessageRow
         {
-            Kind = MessageKind.Message, Id = p.Id, Name = p.Name, Detail = p.Detail, RefKey = staff ? "Staff" : "Students", Number = p.Number, Email = p.Email,
+            Kind = MessageKind.Message, Id = p.Id, Name = p.Name, Detail = p.Detail, RefKey = staff ? "Staff" : "Students", Number = p.Number, Email = p.Email, Route = p.Route, ChosenSide = ChosenSide,
             Subject = MessageText.Fill(_subject.Text.Trim(), p.Fields), Body = MessageText.Fill(_body.Text.ReplaceLineEndings("\n").Trim(), p.Fields),
         };
     }
@@ -280,11 +301,11 @@ public sealed class SendToScreen : ScreenBase
         if (ticked.Count == 0) { Inform("Tick the people to send to."); return; }
         if (channels.Count == 0) { Inform("Tick WhatsApp, SMS or email."); return; }
         if (_body.Text.Trim().Length == 0 || _body.Text == _standard) { Inform("Write the message first."); _body.Focus(); return; }
-        var settings = MessageSettings.Load();
+        var settings = MessageSettings.Load(Ctx.Config, Ctx.Session);
         var test = MessageOut.IsTest(Ctx.Config, settings);
-        if (_sender is null && MessageOut.Problem(Ctx.Config, settings, channels) is { } problem) { Inform(problem); return; }
         // Written out now, so that typing while it sends changes nothing.
         var rows = ticked.ToDictionary(p => p, p => Row(p, staff));
+        if (_sender is null && MessageOut.Problem(Ctx.Config, settings, channels, rows.Values.Where(r => r.Number is not null)) is { } problem) { Inform(problem); return; }
         if (rows.Values.Select(r => MessageText.Unfilled($"{(channels.Contains(MessageChannel.Email) ? r.Subject : "")} {r.Body}")).FirstOrDefault(f => f is not null) is { } unknown)
         {
             Inform($"{unknown} cannot be filled in here. You can use: {FieldNames(staff)}.");
@@ -294,13 +315,14 @@ public sealed class SendToScreen : ScreenBase
         var missing = ticked.Count(p => !channels.Any(c => Reaches(p, c)));
         if (work.Count == 0) { Inform("Nobody ticked has a number or email for this."); return; }
         var names = string.Join(", ", ticked.Take(5).Select(p => p.Name)) + (ticked.Count > 5 ? $" and {ticked.Count - 5:N0} more" : "");
-        if (KryptonMessageBox.Show(this, $"Send {work.Count:N0} {(work.Count == 1 ? "message" : "messages")} by {string.Join(" and ", channels.Select(MessageOut.Name))}?\n\nTo: {names}"
+        var sides = channels.Contains(MessageChannel.WhatsApp) ? string.Join(" and ", rows.Values.Where(r => r.Number is not null).Select(settings.SideOf).Distinct().Order()) : "";
+        if (KryptonMessageBox.Show(this, $"Send {work.Count:N0} {(work.Count == 1 ? "message" : "messages")} by {string.Join(" and ", channels.Select(MessageOut.Name))}?\n\nTo: {names}" + (sides.Length > 0 ? $"\nFrom: {sides} WhatsApp" : "")
                 + (missing > 0 ? $"\n{missing:N0} have no number or email and are left out." : "") + (test ? "\n\nTEST MODE: they go to the test number and address." : "\n\nThis cannot be undone."),
                 "Send message", KryptonMessageBoxButtons.YesNo, KryptonMessageBoxIcon.Question) != DialogResult.Yes) return;
 
         var sender = _sender ?? new MessageSender(settings);
         using var stop = _stop = new CancellationTokenSource();
-        _who.Enabled = _grid.Enabled = false;
+        _who.Enabled = _from.Enabled = _grid.Enabled = false;
         ShowState();
         var (done, failed) = (0, 0);
         try
@@ -316,7 +338,7 @@ public sealed class SendToScreen : ScreenBase
                     if (done > 0 && channel != MessageChannel.Email && _sender is null) await Task.Delay(PhoneGapMs, stop.Token);
                     _progress.Text = $"Sending {done + 1:N0} of {work.Count:N0}: {p.Name}…";
                     var to = MessageOut.To(rows[p], channel, test, settings) ?? "";
-                    var (status, detail) = await MessageOut.SendOneAsync(Ctx.Config, Ctx.Session, sender, rows[p], channel, to, rows[p].Subject, rows[p].Body, null, test, stop.Token);
+                    var (status, detail) = await MessageOut.SendOneAsync(Ctx.Config, Ctx.Session, sender, settings.SideOf(rows[p]), rows[p], channel, to, rows[p].Subject, rows[p].Body, null, test, stop.Token);
                     done++;
                     if (status == "Failed") { failed++; ok = false; }
                     results.Add($"{MessageOut.Name(channel)} {status.ToLowerInvariant()}{(status == "Failed" ? $": {detail}" : "")}");
@@ -333,7 +355,7 @@ public sealed class SendToScreen : ScreenBase
         finally
         {
             _stop = null;
-            if (!IsDisposed) { _who.Enabled = _grid.Enabled = true; ShowState(); }
+            if (!IsDisposed) { _who.Enabled = _from.Enabled = _grid.Enabled = true; ShowState(); }
         }
     }
 

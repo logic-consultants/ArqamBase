@@ -23,12 +23,15 @@ public static class MessageOut
 
     public static string Name(MessageChannel channel) => channel == MessageChannel.Sms ? "SMS" : channel.ToString();
 
-    /// <summary>Why a message cannot go by these channels on this computer, or null when it can.</summary>
-    public static string? Problem(AppConfig config, MessageSettings settings, IReadOnlyCollection<MessageChannel> channels)
+    /// <summary>Why these messages cannot go by these channels, or null when they can.</summary>
+    public static string? Problem(AppConfig config, MessageSettings settings, IReadOnlyCollection<MessageChannel> channels, IEnumerable<MessageRow> rows)
     {
-        if (channels.Contains(MessageChannel.WhatsApp) && !settings.WhatsAppReady) return "WhatsApp is not set up on this computer. An Admin adds it in Messages › Message settings.";
-        if (channels.Contains(MessageChannel.Email) && !settings.EmailReady) return "Email is not set up on this computer. An Admin adds it in Messages › Message settings.";
-        if (channels.Contains(MessageChannel.Sms) && !settings.SmsReady) return "SMS is not set up on this computer. An Admin adds the SMS phone in Messages › Message settings.";
+        if (settings.LoadError is { } error) return error;
+        if (channels.Contains(MessageChannel.WhatsApp))
+            foreach (var side in rows.Select(settings.SideOf).Distinct().Order())
+                if (!settings.WhatsApp(side).Ready) return $"The {side} WhatsApp is not set up. An Admin adds it in Messages › Message settings.";
+        if (channels.Contains(MessageChannel.Email) && !settings.EmailReady) return "Email is not set up. An Admin adds it in Messages › Message settings.";
+        if (channels.Contains(MessageChannel.Sms) && !settings.SmsReady) return "SMS is not set up. An Admin adds the SMS phone in Messages › Message settings.";
         if (IsTest(config, settings) && channels.Any(c => To(new MessageRow(), c, test: true, settings) is null))
             return "Messages are in test mode, so they go only to the test number and test email. Add them in Messages › Message settings.";
         return null;
@@ -42,7 +45,7 @@ public static class MessageOut
     };
 
     /// <summary>Sends one message and logs it, whatever happens. Returns Sent, Test or Failed, and the provider's id or why it failed.</summary>
-    public static async Task<(string Status, string? Detail)> SendOneAsync(AppConfig config, UserSession session, IMessageSender sender, MessageRow row,
+    public static async Task<(string Status, string? Detail)> SendOneAsync(AppConfig config, UserSession session, IMessageSender sender, SchoolSide from, MessageRow row,
         MessageChannel channel, string to, string subject, string body, MessageFile? file, bool test, CancellationToken stop)
     {
         stop.ThrowIfCancellationRequested();
@@ -56,7 +59,7 @@ public static class MessageOut
             // Once started it is not stopped half way: it may already have gone out, and must be logged.
             detail = channel switch
             {
-                MessageChannel.WhatsApp => await sender.WhatsAppAsync(to, text, file, CancellationToken.None),
+                MessageChannel.WhatsApp => await sender.WhatsAppAsync(from, to, text, file, CancellationToken.None),
                 MessageChannel.Email => await sender.EmailAsync(to, subject, text, file, CancellationToken.None),
                 _ => await sender.SmsAsync(to, text, CancellationToken.None),
             };
@@ -64,6 +67,8 @@ public static class MessageOut
         }
         catch (Exception ex) { (status, detail) = ("Failed", ex.Message); } // any failure, such as a mistyped email address
 
+        // The log says whose WhatsApp it went from.
+        var logged = channel == MessageChannel.WhatsApp ? $"From {from}{(string.IsNullOrEmpty(detail) ? "" : $": {detail}")}" : detail;
         try
         {
             using var db = config.CreateContext(session);
@@ -71,7 +76,7 @@ public static class MessageOut
             {
                 SentOn = DateTime.Now, SentBy = session.UserName, Kind = row.Kind.ToString(), RefKey = row.RefKey[..Math.Min(row.RefKey.Length, 50)], PersonId = row.Id,
                 PersonName = row.Name[..Math.Min(row.Name.Length, 150)], Channel = Name(channel), SentTo = to, Body = text, FileName = file?.Name,
-                Status = status, Detail = detail?[..Math.Min(detail.Length, 500)],
+                Status = status, Detail = logged?[..Math.Min(logged.Length, 500)],
             });
             await db.SaveChangesAsync(CancellationToken.None);
         }
@@ -86,23 +91,24 @@ public static class MessageOut
     public static async Task<(bool Ok, string Result)> SendAsync(AppConfig config, UserSession session, MessageRow row, IReadOnlyCollection<MessageChannel> channels,
         string? subject = null, string? body = null, IMessageSender? sender = null, CancellationToken stop = default)
     {
-        var settings = MessageSettings.Load();
+        var settings = MessageSettings.Load(config, session);
         var test = IsTest(config, settings);
         sender ??= new MessageSender(settings);
+        var from = settings.SideOf(row);
         var needsFile = row.Document is not null && channels.Any(c => c != MessageChannel.Sms);
         var file = needsFile ? await Task.Run(() => new MessageFile(row.FileName!, row.Document!().GeneratePdf()), stop) : null;
         var lines = new List<string>();
         var ok = true;
         foreach (var channel in new[] { MessageChannel.WhatsApp, MessageChannel.Email, MessageChannel.Sms }.Where(channels.Contains))
         {
-            var name = Name(channel);
+            var name = channel == MessageChannel.WhatsApp ? $"{from} WhatsApp" : Name(channel);
             if (To(row, channel, test, settings) is not { Length: > 0 } to)
             {
                 lines.Add($"{name}: no {(channel == MessageChannel.Email ? "email address" : "number")}.");
                 ok = false;
                 continue;
             }
-            var (status, detail) = await SendOneAsync(config, session, sender, row, channel, to, subject ?? row.Subject, body ?? row.Body, file, test, stop);
+            var (status, detail) = await SendOneAsync(config, session, sender, from, row, channel, to, subject ?? row.Subject, body ?? row.Body, file, test, stop);
             var where = channel == MessageChannel.Email ? to : $"+{to}";
             lines.Add(status == "Failed" ? $"{name} to {where} failed: {detail}" : $"{name} {(test ? "sent (test) to" : "sent to")} {where}.");
             ok &= status != "Failed";

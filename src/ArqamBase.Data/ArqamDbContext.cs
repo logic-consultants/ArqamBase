@@ -31,6 +31,7 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
     public DbSet<StaffAttendance> StaffAttendance => Set<StaffAttendance>();
     public DbSet<StaffSchedule> StaffSchedules => Set<StaffSchedule>();
     public DbSet<MessageTemplate> MessageTemplates => Set<MessageTemplate>();
+    public DbSet<MessageSettingsRow> MessageSettings => Set<MessageSettingsRow>();
     public DbSet<MessageLog> MessageLogs => Set<MessageLog>();
     public DbSet<GoogleOAuth> GoogleOAuth => Set<GoogleOAuth>();
     public DbSet<AccountType> AccountTypes => Set<AccountType>();
@@ -326,6 +327,14 @@ public class ArqamDbContext(DbContextOptions<ArqamDbContext> options) : DbContex
             e.HasKey(x => x.Key);
             e.Property(x => x.Key).HasColumnName("TemplateKey").HasMaxLength(30).IsUnicode(false);
             e.Property(x => x.Subject).HasMaxLength(200);
+            e.Property(x => x.UpdatedBy).HasMaxLength(128);
+            e.Property(x => x.UpdatedOn).HasColumnType("datetime2(0)");
+        });
+
+        b.Entity<MessageSettingsRow>(e =>
+        {
+            e.ToTable("tblMessageSettings");
+            e.Property(x => x.Id).HasColumnName("SettingsID").ValueGeneratedNever();
             e.Property(x => x.UpdatedBy).HasMaxLength(128);
             e.Property(x => x.UpdatedOn).HasColumnType("datetime2(0)");
         });

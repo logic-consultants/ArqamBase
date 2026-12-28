@@ -135,18 +135,19 @@ public sealed class MessagesScreen : ScreenBase
         _banner.Text = "Loading…";
         try
         {
-            var rows = await Task.Run(() =>
+            var (rows, settings) = await Task.Run(() =>
             {
                 using var db = Ctx.Config.CreateContext(Ctx.Session);
-                return MessageData.Load(kind, db, Ctx.Config, date, month, everyone);
+                return (MessageData.Load(kind, db, Ctx.Config, date, month, everyone), MessageSettings.Load(Ctx.Config, Ctx.Session));
             });
             if (IsDisposed || load != _load) return;
+            foreach (var r in rows) r.From = $"{settings.SideOf(r)}";
             foreach (var r in rows) r.PropertyChanged += (_, _) => { ShowCounts(); _grid.Invalidate(); };
             _list = new FilterBindingList<MessageRow>(rows);
             _grid.Bind(_list);
             ShowCounts();
             ShowPreview();
-            ShowBanner();
+            ShowBanner(settings);
         }
         catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
         {
@@ -165,9 +166,8 @@ public sealed class MessagesScreen : ScreenBase
         if (index >= 0 && index != _kind.SelectedIndex) _kind.SelectedIndex = index;
     }
 
-    private void ShowBanner()
+    private void ShowBanner(MessageSettings settings)
     {
-        var settings = MessageSettings.Load();
         var test = settings.TestMode || MustTest;
         _banner.Text = test ? $"TEST MODE: messages go to {settings.TestNumber ?? "(no test number)"} and {settings.TestEmail ?? "(no test email)"}, not to the people listed."
             : "Messages go to the people listed.";
@@ -215,10 +215,10 @@ public sealed class MessagesScreen : ScreenBase
     {
         _grid.EndEdit();
         if (_stop is not null) return;
-        var settings = MessageSettings.Load();
+        var settings = MessageSettings.Load(Ctx.Config, Ctx.Session);
         var test = settings.TestMode || MustTest;
         var chosen = Chosen;
-        if (_sender is null && MessageOut.Problem(Ctx.Config, settings, chosen) is { } problem) { Inform(problem); return; }
+        if (_sender is null && MessageOut.Problem(Ctx.Config, settings, chosen, Ticked.Where(r => r.Number is not null)) is { } problem) { Inform(problem); return; }
         var work = Ticked.SelectMany(r => chosen.Where(c => Reaches(r, c)).Select(c => (Row: r, Channel: c))).ToList();
         if (work.Count == 0) { Inform("Nobody ticked has a number or email for this."); return; }
         var question = test ? $"Send {work.Count:N0} test messages to your test number and email?" : $"Send {work.Count:N0} messages to the people ticked? This cannot be undone.";
@@ -238,7 +238,7 @@ public sealed class MessagesScreen : ScreenBase
                 {
                     _banner.Text = $"Sending {++done:N0} of {work.Count:N0}: {row.Name}…";
                     var to = MessageOut.To(row, channel, test, settings) ?? "";
-                    var (status, detail) = await MessageOut.SendOneAsync(Ctx.Config, Ctx.Session, sender, row, channel, to, row.Subject, row.Body, file, test, stop.Token);
+                    var (status, detail) = await MessageOut.SendOneAsync(Ctx.Config, Ctx.Session, sender, settings.SideOf(row), row, channel, to, row.Subject, row.Body, file, test, stop.Token);
                     results.Add($"{MessageOut.Name(channel)} {status.ToLowerInvariant()}");
                     if (status == "Failed") { failed++; results[^1] += $": {detail}"; }
                     if (channel != MessageChannel.Email) await Task.Delay(_sender is null ? WhatsAppGapMs : 0, stop.Token);
@@ -253,7 +253,7 @@ public sealed class MessagesScreen : ScreenBase
         finally
         {
             _stop = null;
-            ShowBanner();
+            ShowBanner(settings);
             ShowCounts();
         }
     }
@@ -262,10 +262,11 @@ public sealed class MessagesScreen : ScreenBase
     {
         _grid.AddCheck(nameof(MessageRow.Send), "Send", 50);
         _grid.AddText(nameof(MessageRow.Id), "ID", 55, readOnly: true);
-        _grid.AddText(nameof(MessageRow.Name), "Name", 170, readOnly: true, fill: true);
+        _grid.AddText(nameof(MessageRow.Name), "Name", 170, readOnly: true);
         _grid.AddText(nameof(MessageRow.Detail), "Class or post", 120, readOnly: true);
         _grid.AddText(nameof(MessageRow.About), "About", 110, readOnly: true);
         _grid.AddText(nameof(MessageRow.NumberText), "WhatsApp", 110, readOnly: true);
+        _grid.AddText(nameof(MessageRow.From), "Sent from", 85, readOnly: true);
         _grid.AddText(nameof(MessageRow.Email), "Email", 140, readOnly: true);
         _grid.AddText(nameof(MessageRow.LastSent), "Last sent", 110, readOnly: true);
         _grid.AddText(nameof(MessageRow.Result), "Result", 160, readOnly: true);

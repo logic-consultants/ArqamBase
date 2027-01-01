@@ -1,0 +1,34 @@
+﻿== 29/12/2026 04:41:08 ArqamBase_be: staff_working_currently_2026_12_28.sql (SQL login sa)
+
+== Backup (COPY_ONLY)
+25 percent processed.
+50 percent processed.
+75 percent processed.
+100 percent processed.
+Processed 22864 pages for database 'ArqamBase_be', file 'ArqamBase_BE' on file 1.
+Processed 1 pages for database 'ArqamBase_be', file 'ArqamBase_BE_log' on file 1.
+BACKUP DATABASE successfully processed 22865 pages in 1.302 seconds (137.193 MB/sec).
+exit code: 0
+
+== Tick Working currently
+6 staff updated
+TeachersID|FirstName|Flag
+----------|---------|----
+30|Bakhtawar|1
+46|Ayman Ghous|1
+47|Hina Naz|1
+51|Fatima Akhtar|1
+73|Hammad Raza|1
+89|Abdul Rehman|1
+exit code: 0
+
+== Verification, production
+staff|untickedNotLeft
+-----|---------------
+126|0
+physical_device_name|backup_finish_date
+--------------------|------------------
+C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Backup\ArqamBase_be_before_staff_working_2026-12-29.bak|2026-12-29 04:41:10.000
+exit code: 0
+
+Done. Log: E:\Source\SchoolManagementSystem\sql\logs\2026-12-29_production_staff_working.log

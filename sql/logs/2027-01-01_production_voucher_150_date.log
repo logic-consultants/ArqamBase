@@ -1,0 +1,30 @@
+﻿== 01/01/2027 18:38:48 ArqamBase_be: voucher_150_date_2027_01_01.sql (SQL login sa)
+
+== Backup (COPY_ONLY)
+25 percent processed.
+50 percent processed.
+75 percent processed.
+100 percent processed.
+Processed 22952 pages for database 'ArqamBase_be', file 'ArqamBase_BE' on file 1.
+Processed 1 pages for database 'ArqamBase_be', file 'ArqamBase_BE_log' on file 1.
+BACKUP DATABASE successfully processed 22953 pages in 1.262 seconds (142.087 MB/sec).
+exit code: 0
+
+== Correct the date
+Voucher 150 moved from 03/12/2026 to 30/12/2026.
+exit code: 0
+
+== Verification, production
+accounts|vouchers|lines|debit|credit
+--------|--------|-----|-----|------
+94|147|2394|50394603.00|50418533.00
+VoucherID|VoucherDate|Folio|Narration
+---------|-----------|-----|---------
+130|2026-12-03|83|Daily cash sheet 03/12/2026
+150|2026-12-30|94|Daily cash sheet 30/12/2026
+physical_device_name|backup_finish_date
+--------------------|------------------
+C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Backup\ArqamBase_be_before_voucher_150_date_2027-01-01.bak|2027-01-01 18:38:50.000
+exit code: 0
+
+Done. Log: E:\Source\SchoolManagementSystem\sql\logs\2027-01-01_production_voucher_150_date.log
